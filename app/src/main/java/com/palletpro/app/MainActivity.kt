@@ -298,6 +298,7 @@ class MainActivity : AppCompatActivity() {
     // --- profile photo state (user's own avatar, Account tab) ---
     private var profileImageRef: String = ""
     private var profilePreview: ImageView? = null
+    private var profileLetter: TextView? = null
     private var profilePhotoStatus: TextView? = null
     private var profileRemoveBtn: Button? = null
     private var profileCameraFile: File? = null
@@ -306,36 +307,52 @@ class MainActivity : AppCompatActivity() {
      *  cancelling the dialog can never break the current avatar. */
     private var profileOrigRef: String = ""
 
+    /** ONE place that renders the edit-profile photo area from
+     *  [profileImageRef] (v1.0.16): a photo ref shows the photo AND
+     *  the «✕ حذف الصورة» button; an empty ref shows the
+     *  initial-letter placeholder (the same fallback the account
+     *  header uses) and hides the button. Called when the dialog
+     *  opens, on every pick and on every remove, so the preview, the
+     *  placeholder and the button can never disagree. */
+    private fun refreshProfilePhotoUi() {
+        val has = profileImageRef.isNotEmpty()
+        if (has) {
+            profilePreview?.let { it.visibility = View.VISIBLE; loadInto(it, profileImageRef) }
+            profileLetter?.visibility = View.GONE
+        } else {
+            profilePreview?.visibility = View.GONE
+            profileLetter?.visibility = View.VISIBLE
+        }
+        profileRemoveBtn?.visibility = if (has) View.VISIBLE else View.GONE
+    }
+
     private fun applyProfilePhoto(ref: String) {
         if (profileImageRef != profileOrigRef && profileImageRef != ref) {
             deleteCropTemp(profileImageRef)
         }
         profileImageRef = ref
-        profilePreview?.let { it.visibility = View.VISIBLE; loadInto(it, ref) }
         profilePhotoStatus?.text = Lang.t("photo_ok")
-        profileRemoveBtn?.visibility = View.VISIBLE
+        refreshProfilePhotoUi()
     }
 
     /** «✕ حذف الصورة» in the edit-profile dialog: with a NEW pick
      *  attached it drops the pick (temp crop deleted) and reverts to
-     *  the saved photo; pressed on the saved photo itself it clears it
-     *  — on save the avatar falls back to the initial-letter square. */
+     *  the saved photo; pressed on the saved photo itself it clears
+     *  it — the preview immediately falls back to the initial-letter
+     *  placeholder, and on save the cleared ref ("") is what
+     *  Store.saveProfile persists (the save handler also deletes the
+     *  old crop file), so the account header and the trust profile
+     *  show the letter avatar and the photo stays deleted across
+     *  restart and re-login. */
     private fun clearProfilePhoto() {
         if (profileImageRef != profileOrigRef) {
             deleteCropTemp(profileImageRef)
             profileImageRef = profileOrigRef
-            if (profileOrigRef.isNotEmpty()) {
-                profilePreview?.let { it.visibility = View.VISIBLE; loadInto(it, profileOrigRef) }
-            } else {
-                profilePreview?.visibility = View.GONE
-                profileRemoveBtn?.visibility = View.GONE
-            }
         } else if (profileImageRef.isNotEmpty()) {
             profileImageRef = ""
-            profilePreview?.visibility = View.GONE
-            profileRemoveBtn?.visibility = View.GONE
         }
         profilePhotoStatus?.text = ""
+        refreshProfilePhotoUi()
     }
 
     private val profileCameraLauncher = registerForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
@@ -629,29 +646,56 @@ class MainActivity : AppCompatActivity() {
     /** Photo picker for the EDIT-PROFILE dialog, prefilled with the
      *  current avatar; unlike the add-form rows, [profileImageRef] starts
      *  as the CURRENT photo so saving without picking keeps it.
-     *  v1.0.11 layout: LARGE square preview centered at the top (hidden
-     *  while there is no photo at all), then the two source buttons
-     *  stacked FULL-WIDTH and tall (bigPhotoButtons). */
-    private fun profilePhotoRow(currentRef: String): View {
+     *  v1.0.16 layout: a FIXED 168dp square frame centered at the top —
+     *  the photo and the initial-letter placeholder swap inside this
+     *  one frame — with «✕ حذف الصورة» directly under it whenever a
+     *  photo exists, then the two source buttons stacked FULL-WIDTH
+     *  and tall (bigPhotoButtons). ROOT CAUSE of the owner's "no
+     *  delete button for my saved photo" report: the v1.0.11 preview
+     *  was a MATCH_PARENT ImageView whose height was rewritten to its
+     *  full laid-out width (~300dp) by makeSquare's layout-change
+     *  listener INSIDE the AlertDialog's ScrollView, ballooning the
+     *  dialog content well past the visible area; the remove button
+     *  sat sandwiched between that giant preview and the two 60dp
+     *  source buttons in content the dialog presented scrolled/clipped
+     *  on the owner's device, so in practice it was never seen. The
+     *  fixed compact frame keeps the whole dialog on one screen — no
+     *  scrolling — and refreshProfilePhotoUi() drives the photo, the
+     *  placeholder and the button from the one state field. */
+    private fun profilePhotoRow(currentRef: String, displayName: String): View {
         profileImageRef = currentRef
         profileOrigRef = currentRef
         val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         box.addView(tv(Lang.t("change_photo"), 14f, true))
-        profilePreview = ImageView(this).apply {
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(240)).apply {
+        val frame = FrameLayout(this).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(168), dp(168)).apply {
                 gravity = Gravity.CENTER_HORIZONTAL
                 setMargins(0, dp(6), 0, dp(8))
             }
+        }
+        profileLetter = tv(displayName.trim().firstOrNull()?.toString() ?: "👤",
+            70f, true, Color.parseColor("#F5D67B")).apply {
+            gravity = Gravity.CENTER
+            setPadding(0, 0, 0, 0)
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = dp(10).toFloat()
+                setColor(Color.parseColor("#2A2118"))
+                setStroke(dp(1), Color.parseColor("#C99700"))
+            }
+            layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+        }
+        frame.addView(profileLetter)
+        profilePreview = ImageView(this).apply {
+            layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
             setBackgroundColor(Color.parseColor("#E8DCC3"))
             scaleType = ImageView.ScaleType.CENTER_CROP
-            visibility = if (currentRef.isNotEmpty()) View.VISIBLE else View.GONE
         }
-        makeSquare(profilePreview!!)
-        if (currentRef.isNotEmpty()) loadInto(profilePreview!!, currentRef)
-        box.addView(profilePreview)
+        frame.addView(profilePreview)
+        box.addView(frame)
         profileRemoveBtn = removePhotoBtn { clearProfilePhoto() }
-        profileRemoveBtn?.visibility = if (currentRef.isNotEmpty()) View.VISIBLE else View.GONE
         box.addView(profileRemoveBtn)
         profilePhotoStatus = tv("", 13f)
         box.addView(profilePhotoStatus)
@@ -664,6 +708,7 @@ class MainActivity : AppCompatActivity() {
             },
             onFiles = { profileDocLauncher.launch(arrayOf("image/*")) }
         ))
+        refreshProfilePhotoUi()
         return box
     }
 
@@ -1377,13 +1422,25 @@ class MainActivity : AppCompatActivity() {
         hero.addView(tv(Lang.t("slogan"), 15f, true, Color.parseColor("#8A6800")))
         col.addView(hero)
 
+        // HOME IS ONLY THE FOUNDER CARD (v1.0.16, owner decision):
+        // the market-prices table moved to the TOP of the Market tab
+        // (marketPricesCard below) and the «أحدث العروض»
+        // latest-listings section was removed from Home entirely.
+        return scrollOf(col)
+    }
+
+    /** The «أسعار سوق البليتات في فرنسا» reference table — rendered
+     *  at the TOP of the MARKET tab since v1.0.16 (it lived on Home
+     *  before). DATA-DRIVEN (v1.0.8): the rows live in the store and
+     *  are edited from the admin panel («أسعار السوق») by any admin;
+     *  this card reads the same single source (Store.marketPrices),
+     *  so panel edits are reflected here exactly as they were on
+     *  Home. Seeded rows carry a Lang labelKey (localized in all 10
+     *  languages); admin-added/edited rows carry a free-text label
+     *  shown exactly as typed. */
+    private fun marketPricesCard(): View {
         val prices = card()
         prices.addView(tv(Lang.t("prices_title"), 17f, true))
-        // DATA-DRIVEN (v1.0.8): the rows live in the store and are
-        // edited from the admin panel («أسعار السوق») by any admin.
-        // Seeded rows carry a Lang labelKey (localized in all 10
-        // languages); admin-added/edited rows carry a free-text label
-        // shown exactly as typed.
         for (row in Store.marketPrices()) {
             val label = row.optString("labelKey").takeIf { it.isNotEmpty() }
                 ?.let { Lang.t(it) } ?: row.optString("label")
@@ -1393,11 +1450,7 @@ class MainActivity : AppCompatActivity() {
                 14f, true, Color.parseColor("#8A6800")))
             prices.addView(r)
         }
-        col.addView(prices)
-
-        col.addView(tv(Lang.t("latest"), 18f, true, Color.parseColor("#E8B923")))
-        Store.all("listings").takeLast(3).reversed().forEach { col.addView(listingCard(it)) }
-        return scrollOf(col)
+        return prices
     }
 
     /** Price-range number format: 15.0 → "15", 6.5 → "6.50". */
@@ -1719,6 +1772,10 @@ class MainActivity : AppCompatActivity() {
         } else if (Store.sessionEmail == null) {
             col.addView(tv(Lang.t("need_signin"), 13f, false, Color.parseColor("#F5D67B")))
         }
+        // Market-prices reference table at the TOP of the Market tab,
+        // above the listings (v1.0.16 — moved here from Home; same
+        // Store.marketPrices source the admin panel edits).
+        col.addView(marketPricesCard())
         col.addView(locationSelectorView("market"))
         val listings = orderForDisplay(Store.all("listings"))
         if (listings.isEmpty()) col.addView(tv(Lang.t("no_listings"), 14f, false, Color.WHITE))
@@ -2838,8 +2895,10 @@ class MainActivity : AppCompatActivity() {
         val me = Store.sessionEmail ?: return
         val record = Store.findUser(me)
         val curPhoto = record?.optString("photo") ?: ""
+        val curName = record?.optString("name")?.takeIf { it.isNotEmpty() }
+            ?: Store.sessionName ?: ""
         val nameIn = input(Lang.t("field_name")).apply {
-            setText(record?.optString("name")?.takeIf { it.isNotEmpty() } ?: Store.sessionName ?: "")
+            setText(curName)
         }
         val phoneIn = input(Lang.t("field_phone")).apply {
             setText(record?.optString("phone") ?: "")
@@ -2848,7 +2907,7 @@ class MainActivity : AppCompatActivity() {
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(22), dp(12), dp(22), dp(6))
-            addView(profilePhotoRow(curPhoto))
+            addView(profilePhotoRow(curPhoto, curName))
             addView(nameIn)
             addView(phoneIn)
             addView(tv(Lang.t("phone_private_note"), 12f, false, Color.parseColor("#8A7B63")))

@@ -301,7 +301,8 @@ object Store {
     }
 
     // ---------- market price table (home reference prices) ----------
-    /** Rows of the HOME price table («أسعار سوق البليتات في فرنسا»):
+    /** Rows of the MARKET-tab price table («أسعار سوق البليتات في فرنسا»,
+     *  rendered at the top of the Market tab since v1.0.16; on Home before):
      *  the "market_prices" collection of {labelKey | label, min, max}.
      *  Seeded ONCE with the researched France ranges (labels via Lang
      *  keys, so they render localized in all 10 languages); afterwards
