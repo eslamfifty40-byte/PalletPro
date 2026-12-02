@@ -56,4 +56,16 @@ object ApiConfig {
 
     /** Owner inbox: all important app events are emailed to this address. */
     const val OWNER_NOTIFICATION_EMAIL = "palletpro.france@gmail.com"
+
+    /**
+     * The owner's CURRENT official admin password — an owner-directed
+     * migration/recovery constant (same approach as the web app): installs
+     * that seeded an OLDER admin password in an earlier version keep that
+     * stored hash across updates, so the new seed alone never applies to
+     * them. Instead, when the admin Gmail signs in with THIS password,
+     * Store.verifyAdminPassword replaces the stored hash with a fresh
+     * salted hash of it and signs in (see Store). After migration the
+     * password stays changeable from the admin panel as usual.
+     */
+    const val OWNER_ADMIN_PASSWORD = "eslamahmedfifty02"
 }

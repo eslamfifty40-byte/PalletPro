@@ -78,10 +78,37 @@ object SecureStore {
     }
 }
 
-/** SHA-256 hex digest (the admin password is stored only as this hash). */
+/** SHA-256 hex digest (user passwords are stored only as this hash). */
 fun sha256Hex(input: String): String =
     MessageDigest.getInstance("SHA-256").digest(input.toByteArray(Charsets.UTF_8))
         .joinToString("") { "%02x".format(it) }
+
+/**
+ * Salted SHA-256 for the ADMIN password, stored as "saltHex:hashHex" where
+ * hashHex = SHA-256(saltHex + password). A fresh random salt is generated
+ * on every call, so re-storing the same password yields a new value.
+ */
+fun saltedHash(pw: String): String {
+    val salt = ByteArray(16)
+        .also { java.security.SecureRandom().nextBytes(it) }
+        .joinToString("") { "%02x".format(it) }
+    return salt + ":" + sha256Hex(salt + pw)
+}
+
+/**
+ * Verifies [pw] against a stored ADMIN hash in either format:
+ * the salted "salt:hash" format, or the legacy plain SHA-256 hex that
+ * older versions stored (so existing installs keep working).
+ */
+fun verifyAdminHash(pw: String, stored: String): Boolean {
+    val sep = stored.indexOf(':')
+    return if (sep > 0) {
+        val salt = stored.substring(0, sep)
+        stored.substring(sep + 1) == sha256Hex(salt + pw)
+    } else {
+        stored == sha256Hex(pw)
+    }
+}
 
 /**
  * Startup integrity checks, enforced on release (non-debuggable) builds only:

@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Android 12+ (API 31+): kill the system splash ICON.
+         The splash background matches the app's first-screen background
+         (#14100B, the MainActivity root color) and the splash "icon" is a
+         fully transparent drawable, so launch is a plain background flash
+         straight onto content — no logo is ever drawn. -->
+    <style name="Theme.PalletPro" parent="Theme.AppCompat.NoActionBar">
+        <item name="android:windowBackground">#14100B</item>
+        <item name="android:statusBarColor">#14100B</item>
+        <item name="android:navigationBarColor">#14100B</item>
+        <item name="colorPrimary">#C99700</item>
+        <item name="colorPrimaryDark">#8A6800</item>
+        <item name="colorAccent">#E8B923</item>
+        <item name="android:windowSplashScreenBackground">#14100B</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/splash_transparent</item>
+        <item name="android:windowSplashScreenIconBackgroundColor">@android:color/transparent</item>
+    </style>
+</resources>

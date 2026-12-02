@@ -46,8 +46,81 @@ object Geo {
         "Valence" to (44.9334 to 4.8924),
         "Tours" to (47.3941 to 0.6848),
         "Lens" to (50.4289 to 2.8318),
-        "Calais" to (50.9513 to 1.8587)
+        "Calais" to (50.9513 to 1.8587),
+        // Belgium
+        "Brussels" to (50.8503 to 4.3517),
+        "Antwerp" to (51.2194 to 4.4025),
+        "Ghent" to (51.0543 to 3.7174),
+        "Liège" to (50.6403 to 5.5714),
+        // Germany
+        "Berlin" to (52.5200 to 13.4050),
+        "Munich" to (48.1351 to 11.5820),
+        "Hamburg" to (53.5511 to 9.9937),
+        "Frankfurt" to (50.1109 to 8.6821),
+        "Cologne" to (50.9375 to 6.9603),
+        "Düsseldorf" to (51.2277 to 6.7735),
+        "Stuttgart" to (48.7758 to 9.1829),
+        // Netherlands
+        "Amsterdam" to (52.3676 to 4.9041),
+        "Rotterdam" to (51.9244 to 4.4777),
+        "Utrecht" to (52.0907 to 5.1214),
+        "Eindhoven" to (51.4416 to 5.4697),
+        "The Hague" to (52.0705 to 4.3007),
+        // Italy
+        "Rome" to (41.9028 to 12.4964),
+        "Milan" to (45.4642 to 9.1900),
+        "Turin" to (45.0703 to 7.6869),
+        "Naples" to (40.8518 to 14.2681),
+        "Bologna" to (44.4949 to 11.3426),
+        // Spain
+        "Madrid" to (40.4168 to -3.7038),
+        "Barcelona" to (41.3874 to 2.1686),
+        "Valencia" to (39.4699 to -0.3763),
+        "Seville" to (37.3891 to -5.9845),
+        "Bilbao" to (43.2630 to -2.9350),
+        // Egypt
+        "Cairo" to (30.0444 to 31.2357),
+        "Alexandria" to (31.2001 to 29.9187),
+        "Giza" to (30.0131 to 31.2089),
+        "Mansoura" to (31.0409 to 31.3785),
+        "Tanta" to (30.7865 to 31.0004)
     )
+
+    /**
+     * Country-capital coordinates, keyed by the country's name in any of
+     * the spellings users may store (English / French / Spanish / Italian /
+     * Arabic). Used as a distance fallback when the CITY is not in the
+     * table but the country is known.
+     */
+    private val countryCapitals: Map<String, Pair<Double, Double>> = mapOf(
+        "france" to (48.8566 to 2.3522), "francia" to (48.8566 to 2.3522), "فرنسا" to (48.8566 to 2.3522),
+        "belgium" to (50.8503 to 4.3517), "belgique" to (50.8503 to 4.3517), "belgië" to (50.8503 to 4.3517),
+        "belgio" to (50.8503 to 4.3517), "bélgica" to (50.8503 to 4.3517), "بلجيكا" to (50.8503 to 4.3517),
+        "germany" to (52.5200 to 13.4050), "deutschland" to (52.5200 to 13.4050),
+        "allemagne" to (52.5200 to 13.4050), "alemania" to (52.5200 to 13.4050),
+        "germania" to (52.5200 to 13.4050), "ألمانيا" to (52.5200 to 13.4050),
+        "netherlands" to (52.3676 to 4.9041), "nederland" to (52.3676 to 4.9041),
+        "pays-bas" to (52.3676 to 4.9041), "paesi bassi" to (52.3676 to 4.9041),
+        "holanda" to (52.3676 to 4.9041), "هولندا" to (52.3676 to 4.9041),
+        "italy" to (41.9028 to 12.4964), "italia" to (41.9028 to 12.4964),
+        "italie" to (41.9028 to 12.4964), "إيطاليا" to (41.9028 to 12.4964),
+        "spain" to (40.4168 to -3.7038), "españa" to (40.4168 to -3.7038),
+        "espagne" to (40.4168 to -3.7038), "spagna" to (40.4168 to -3.7038),
+        "إسبانيا" to (40.4168 to -3.7038),
+        "egypt" to (30.0444 to 31.2357), "égypte" to (30.0444 to 31.2357),
+        "egipto" to (30.0444 to 31.2357), "egitto" to (30.0444 to 31.2357),
+        "مصر" to (30.0444 to 31.2357)
+    )
+
+    /** A listing/request with an empty or French country counts as France
+     *  (all pre-country-field data is French). */
+    fun isFrance(country: String): Boolean {
+        val c = country.trim().lowercase()
+        return c.isEmpty() || c == "france" || c == "francia" || c == "فرنسا"
+    }
+
+    fun capitalCoords(country: String): Pair<Double, Double>? =
+        countryCapitals[country.trim().lowercase()]
 
     fun coords(city: String): Pair<Double, Double>? =
         cities.entries.firstOrNull { it.key.equals(city.trim(), ignoreCase = true) }?.value
@@ -66,6 +139,17 @@ object Geo {
     fun distanceToCity(userLat: Double, userLon: Double, city: String): Double? {
         if (userLat == 0.0 && userLon == 0.0) return null
         val c = coords(city) ?: return null
+        return distanceKm(userLat, userLon, c.first, c.second)
+    }
+
+    /**
+     * Distance from the user to a listing/request: city coordinates when
+     * the city is in the table, otherwise the country's capital as an
+     * approximation; null when neither is known (label hidden gracefully).
+     */
+    fun distanceTo(userLat: Double, userLon: Double, city: String, country: String): Double? {
+        if (userLat == 0.0 && userLon == 0.0) return null
+        val c = coords(city) ?: capitalCoords(country) ?: return null
         return distanceKm(userLat, userLon, c.first, c.second)
     }
 

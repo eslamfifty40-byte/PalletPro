@@ -251,6 +251,58 @@ class MainActivity : AppCompatActivity() {
             .apply { setMargins(0, dp(4), 0, dp(8)) }
     }
 
+    /**
+     * Wraps a password [field] in a row with an eye toggle button at its
+     * end (framework-only, no new dependencies). Tapping the eye switches
+     * the field between masked dots (PasswordTransformationMethod) and
+     * plain text (HideReturnsTransformationMethod), preserving the cursor
+     * position and the field's own styling — the eye button lights up gold
+     * while the password is visible. Used by EVERY password field in the
+     * app (sign-in, sign-up, reset, change-password, admin).
+     */
+    private fun passwordRow(field: EditText): View {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        }
+        field.layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            .apply { setMargins(0, dp(4), dp(6), dp(8)) }
+        row.addView(field)
+        var shown = false
+        val eye = Button(this).apply {
+            text = "👁"
+            textSize = 18f
+            minWidth = 0; minimumWidth = 0
+            setPadding(dp(4), 0, dp(4), 0)
+            contentDescription = Lang.t("pw_show")
+            background = GradientDrawable().apply {
+                setColor(Color.WHITE); cornerRadius = dp(8).toFloat()
+                setStroke(dp(1), Color.parseColor("#C99700"))
+            }
+            layoutParams = LinearLayout.LayoutParams(dp(50), dp(46))
+                .apply { setMargins(0, dp(4), 0, dp(8)) }
+            setOnClickListener {
+                shown = !shown
+                val selStart = field.selectionStart
+                val selEnd = field.selectionEnd
+                field.transformationMethod = if (shown)
+                    android.text.method.HideReturnsTransformationMethod.getInstance()
+                else
+                    android.text.method.PasswordTransformationMethod.getInstance()
+                (background as? GradientDrawable)?.setColor(
+                    Color.parseColor(if (shown) "#F5D67B" else "#FFFFFF"))
+                contentDescription = Lang.t(if (shown) "pw_hide" else "pw_show")
+                val len = field.text?.length ?: 0
+                if (selStart >= 0) field.setSelection(
+                    selStart.coerceIn(0, len), selEnd.coerceIn(0, len))
+            }
+        }
+        row.addView(eye)
+        return row
+    }
+
     private fun card(): LinearLayout = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
         background = GradientDrawable().apply {
@@ -629,48 +681,117 @@ class MainActivity : AppCompatActivity() {
     // ---------------- market ----------------
     private fun typeLabel(key: String): String = Lang.t(key)
 
-    /** City selector shown at the top of Market and Buy-requests.
-     *  "All France" = no filter (default). The choice persists (Store). */
-    private fun citySelectorView(tab: String): View {
+    /** Canonical countries (the STORED value is the English name, so
+     *  filtering works the same in every UI language). */
+    private val countryKeys = listOf("France", "Belgium", "Germany", "Netherlands", "Italy", "Spain", "Egypt")
+    private val countryLangKeys = listOf("country_france", "country_belgium", "country_germany",
+        "country_netherlands", "country_italy", "country_spain", "country_egypt")
+
+    /** Country picker for the add-listing / add-request forms: a spinner
+     *  with France PRE-SELECTED, plus a free-text field for any other
+     *  country. Read the result with [countryOf]. */
+    private fun countryFields(): Pair<Spinner, EditText> {
+        val sp = styledSpinner(countryLangKeys.map { Lang.t(it) })
+        sp.setSelection(0) // France prefilled
+        val custom = input(Lang.t("country_custom_hint"))
+        return sp to custom
+    }
+
+    private fun countryOf(fields: Pair<Spinner, EditText>): String {
+        val custom = fields.second.text.toString().trim()
+        if (custom.isNotEmpty()) return custom
+        return countryKeys[fields.first.selectedItemPosition.coerceIn(0, countryKeys.size - 1)]
+    }
+
+    /**
+     * Location controls at the top of Market and Buy-requests:
+     *  - SCOPE selector: 📍 Near me (the DEFAULT) / France / Other
+     *    countries / Everywhere — persisted (Store.locationScope).
+     *  - In the France scope only, the city selector (All France or one
+     *    city) appears under it.
+     * NEAR-ME IS THE DEFAULT VIEW: whenever the user's location is known,
+     * the lists open sorted nearest-first in every scope.
+     */
+    private fun locationSelectorView(tab: String): View {
         val box = card()
-        box.addView(tv(Lang.t("city_filter"), 14f, true))
-        if (Store.userCity.isNotEmpty()) {
-            box.addView(tv(Lang.t("my_city") + " " + Store.userCity, 12f, false, Color.parseColor("#1E8449")))
-        }
-        val cities = (Geo.cities.keys +
-            Store.all("listings").map { it.optString("city") } +
-            Store.all("requests").map { it.optString("city") })
-            .filter { it.isNotEmpty() }.distinctBy { it.lowercase() }.sorted()
-        val values = listOf("") + cities
-        val labels = listOf(Lang.t("all_france")) + cities
-        val sp = styledSpinner(labels)
-        sp.setSelection(values.indexOfFirst { it.equals(Store.cityFilter, ignoreCase = true) }.coerceAtLeast(0))
-        sp.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+        box.addView(tv(Lang.t("location_scope"), 14f, true))
+        val scopeKeys = listOf("near", "france", "other", "all")
+        val scopeLabels = listOf(Lang.t("scope_near"), Lang.t("scope_france"),
+            Lang.t("scope_other"), Lang.t("scope_all"))
+        val scopeSp = styledSpinner(scopeLabels)
+        scopeSp.setSelection(scopeKeys.indexOf(Store.locationScope).coerceAtLeast(0))
+        scopeSp.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
             override fun onItemSelected(parent: AdapterView<*>?, v: View?, pos: Int, id: Long) {
-                val chosen = values[pos]
-                if (!chosen.equals(Store.cityFilter, ignoreCase = true)) {
-                    Store.cityFilter = chosen
+                val chosen = scopeKeys[pos]
+                if (chosen != Store.locationScope) {
+                    Store.locationScope = chosen
                     showTab(tab)
                 }
             }
             override fun onNothingSelected(parent: AdapterView<*>?) {}
         }
-        box.addView(sp)
+        box.addView(scopeSp)
+        if (Store.userCity.isNotEmpty()) {
+            box.addView(tv(Lang.t("my_city") + " " + Store.userCity, 12f, false, Color.parseColor("#1E8449")))
+        }
+        if (Store.locationScope == "france") {
+            box.addView(tv(Lang.t("city_filter"), 14f, true))
+            val cities = (Geo.cities.keys +
+                Store.all("listings").map { it.optString("city") } +
+                Store.all("requests").map { it.optString("city") })
+                .filter { it.isNotEmpty() }.distinctBy { it.lowercase() }.sorted()
+            val values = listOf("") + cities
+            val labels = listOf(Lang.t("all_france")) + cities
+            val sp = styledSpinner(labels)
+            sp.setSelection(values.indexOfFirst { it.equals(Store.cityFilter, ignoreCase = true) }.coerceAtLeast(0))
+            sp.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+                override fun onItemSelected(parent: AdapterView<*>?, v: View?, pos: Int, id: Long) {
+                    val chosen = values[pos]
+                    if (!chosen.equals(Store.cityFilter, ignoreCase = true)) {
+                        Store.cityFilter = chosen
+                        showTab(tab)
+                    }
+                }
+                override fun onNothingSelected(parent: AdapterView<*>?) {}
+            }
+            box.addView(sp)
+        }
         return box
     }
 
-    /** Apply the persisted city filter, then order NEAR-ME first when the
-     *  user's location is known (distance to each item's city), else newest first. */
+    /**
+     * Applies the LOCATION SCOPE filter, then orders the list:
+     *  - "france": only France items (missing country = France), with the
+     *    city filter applied inside it;
+     *  - "other": only non-France items;
+     *  - "near" / "all": everything, regardless of country.
+     * Whenever the user's location is known the result is sorted
+     * NEAREST-FIRST (distance by city, country capital as fallback);
+     * without a location, newest first.
+     */
     private fun orderForDisplay(items: List<JSONObject>): List<JSONObject> {
-        val filtered = if (Store.cityFilter.isEmpty()) items
-            else items.filter { it.optString("city").equals(Store.cityFilter, ignoreCase = true) }
+        var filtered = when (Store.locationScope) {
+            "france" -> items.filter { Geo.isFrance(it.optString("country")) }
+            "other" -> items.filter { !Geo.isFrance(it.optString("country")) }
+            else -> items
+        }
+        if (Store.locationScope == "france" && Store.cityFilter.isNotEmpty()) {
+            filtered = filtered.filter {
+                it.optString("city").equals(Store.cityFilter, ignoreCase = true)
+            }
+        }
         return if (Store.userLat != 0.0 || Store.userLon != 0.0) {
-            filtered.sortedBy { Geo.distanceToCity(Store.userLat, Store.userLon, it.optString("city")) ?: Double.MAX_VALUE }
+            filtered.sortedBy {
+                Geo.distanceTo(Store.userLat, Store.userLon,
+                    it.optString("city"), it.optString("country")) ?: Double.MAX_VALUE
+            }
         } else filtered.reversed()
     }
 
-    private fun distanceLine(city: String): String? {
-        val d = Geo.distanceToCity(Store.userLat, Store.userLon, city) ?: return null
+    /** «يبعد عنك ≈ X كم» line for a card — null (hidden) when the user's
+     *  location or the item's coordinates are unknown. */
+    private fun distanceLine(city: String, country: String): String? {
+        val d = Geo.distanceTo(Store.userLat, Store.userLon, city, country) ?: return null
         return "\uD83D\uDCCD " + String.format(Lang.t("km_away"), d.toInt()) + " · " + Lang.t("near_you")
     }
 
@@ -686,8 +807,9 @@ class MainActivity : AppCompatActivity() {
             setPadding(dp(10), 0, 0, 0)
         }
         info.addView(tv(l.optString("title"), 16f, true))
-        info.addView(tv(typeLabel(l.optString("type")) + " · " + l.optString("city"), 13f))
-        distanceLine(l.optString("city"))?.let {
+        info.addView(tv(typeLabel(l.optString("type")) + " · " + l.optString("city") +
+            if (Geo.isFrance(l.optString("country"))) "" else " · " + l.optString("country"), 13f))
+        distanceLine(l.optString("city"), l.optString("country"))?.let {
             info.addView(tv(it, 12f, true, Color.parseColor("#1E8449")))
         }
         info.addView(tv(Lang.t("available") + " " + l.optInt("qty"), 13f))
@@ -714,7 +836,7 @@ class MainActivity : AppCompatActivity() {
         } else if (Store.sessionEmail == null) {
             col.addView(tv(Lang.t("need_signin"), 13f, false, Color.parseColor("#F5D67B")))
         }
-        col.addView(citySelectorView("market"))
+        col.addView(locationSelectorView("market"))
         val listings = orderForDisplay(Store.all("listings"))
         if (listings.isEmpty()) col.addView(tv(Lang.t("no_listings"), 14f, false, Color.WHITE))
         listings.forEach { col.addView(listingCard(it)) }
@@ -893,6 +1015,9 @@ class MainActivity : AppCompatActivity() {
 
         val qtyIn = input(Lang.t("field_qty"), numeric = true); c.addView(qtyIn)
         val cityIn = input(Lang.t("field_city")); c.addView(cityIn)
+        c.addView(tv(Lang.t("field_country"), 14f, true))
+        val countryF = countryFields()
+        c.addView(countryF.first); c.addView(countryF.second)
         val descIn = input(Lang.t("field_desc")); c.addView(descIn)
         c.addView(photoRow())
 
@@ -918,6 +1043,7 @@ class MainActivity : AppCompatActivity() {
                 .put("title", title).put("type", spinnerType(typeSp))
                 .put("qty", qtyIn.text.toString().toIntOrNull() ?: 0)
                 .put("city", cityIn.text.toString().trim())
+                .put("country", countryOf(countryF))
                 .put("desc", descIn.text.toString().trim())
                 .put("image", if (formImageRef.isNotEmpty()) formImageRef else "drawable:pallet2")
                 .put("pricingMode", if (isTiers) "tiers" else "piece")
@@ -951,14 +1077,15 @@ class MainActivity : AppCompatActivity() {
         } else {
             col.addView(tv(Lang.t("need_signin"), 13f, false, Color.parseColor("#F5D67B")))
         }
-        col.addView(citySelectorView("requests"))
+        col.addView(locationSelectorView("requests"))
         val reqs = orderForDisplay(Store.all("requests"))
         if (reqs.isEmpty()) col.addView(tv(Lang.t("no_requests"), 14f, false, Color.WHITE))
         reqs.forEach { r ->
             val c = card()
             c.addView(tv(typeLabel(r.optString("type")), 16f, true))
-            c.addView(tv(Lang.t("order_qty") + ": " + r.optInt("qty") + " · " + r.optString("city"), 13f))
-            distanceLine(r.optString("city"))?.let {
+            c.addView(tv(Lang.t("order_qty") + ": " + r.optInt("qty") + " · " + r.optString("city") +
+                if (Geo.isFrance(r.optString("country"))) "" else " · " + r.optString("country"), 13f))
+            distanceLine(r.optString("city"), r.optString("country"))?.let {
                 c.addView(tv(it, 12f, true, Color.parseColor("#1E8449")))
             }
             c.addView(tv(Lang.t("req_target") + " " + money(r.optDouble("targetPrice")), 14f, true, Color.parseColor("#8A6800")))
@@ -980,6 +1107,9 @@ class MainActivity : AppCompatActivity() {
         val typeSp = typeSpinner(); c.addView(typeSp)
         val qtyIn = input(Lang.t("order_qty"), numeric = true); c.addView(qtyIn)
         val cityIn = input(Lang.t("field_city")); c.addView(cityIn)
+        c.addView(tv(Lang.t("field_country"), 14f, true))
+        val countryF = countryFields()
+        c.addView(countryF.first); c.addView(countryF.second)
         val targetIn = input(Lang.t("req_target"), numeric = true); c.addView(targetIn)
         c.addView(photoRow())
         val pub = goldBtn(Lang.t("publish_request"))
@@ -989,6 +1119,7 @@ class MainActivity : AppCompatActivity() {
                 .put("type", spinnerType(typeSp))
                 .put("qty", qtyIn.text.toString().toIntOrNull() ?: 0)
                 .put("city", cityIn.text.toString().trim())
+                .put("country", countryOf(countryF))
                 .put("targetPrice", targetIn.text.toString().toDoubleOrNull() ?: 0.0)
                 .put("image", formImageRef))
             // Owner email: new buy request posted.
@@ -1145,7 +1276,7 @@ class MainActivity : AppCompatActivity() {
             inputType = android.text.InputType.TYPE_CLASS_TEXT or
                 android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
         }
-        c.addView(pwIn)
+        c.addView(passwordRow(pwIn))
         val btn = goldBtn(Lang.t("btn_signup"))
         btn.setOnClickListener {
             val email = mailIn.text.toString().trim().lowercase()
@@ -1245,7 +1376,7 @@ class MainActivity : AppCompatActivity() {
             inputType = android.text.InputType.TYPE_CLASS_TEXT or
                 android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
         }
-        c.addView(newPwIn)
+        c.addView(passwordRow(newPwIn))
         val btn = goldBtn(Lang.t("btn_reset"))
         btn.setOnClickListener {
             val np = newPwIn.text.toString()
@@ -1288,7 +1419,11 @@ class MainActivity : AppCompatActivity() {
             toast(Lang.t("invalid_gmail")); return
         }
         if (email == ApiConfig.OWNER_NOTIFICATION_EMAIL) {
-            if (!Store.checkAdminPassword(pw)) {
+            // verifyAdminPassword (not the plain check): it also performs
+            // the owner-directed migration — an install still holding an
+            // OLD version's admin hash is migrated when the owner signs in
+            // with his current official password.
+            if (!Store.verifyAdminPassword(pw)) {
                 toast(Lang.t("invalid_admin_pw")); return
             }
             Store.sessionEmail = email
@@ -1355,8 +1490,41 @@ class MainActivity : AppCompatActivity() {
 
     private val accountsPermLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()) {
-        // Whatever the answer, show the picker (falls back to known accounts).
-        showGmailPickerDialog()
+        // Granted or not, continue to the SYSTEM account chooser: it lists
+        // the device's real Google accounts natively and needs no account
+        // visibility permission to return the picked account.
+        openSystemAccountChooser()
+    }
+
+    private val accountChooserLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()) { res ->
+        val email = res.data?.getStringExtra(android.accounts.AccountManager.KEY_ACCOUNT_NAME)
+            ?.trim()?.lowercase()
+        if (res.resultCode == android.app.Activity.RESULT_OK &&
+            !email.isNullOrEmpty() && email.contains("@")) {
+            startGmailCodeSignIn(email)
+        } else {
+            // Chooser cancelled or returned nothing usable: fall back to
+            // the in-app list (previously used accounts + type-in).
+            showGmailPickerDialog()
+        }
+    }
+
+    /**
+     * Opens the SYSTEM account chooser restricted to Google accounts, so
+     * the device's real Gmail accounts ALWAYS appear — even on installs
+     * that were updated from an older version and never granted
+     * GET_ACCOUNTS (getAccountsByType silently returns an empty list for
+     * those). Falls back to the in-app list if the chooser can't open.
+     */
+    private fun openSystemAccountChooser() {
+        try {
+            val intent = android.accounts.AccountManager.newChooseAccountIntent(
+                null, null, arrayOf("com.google"), null, null, null, null)
+            accountChooserLauncher.launch(intent)
+        } catch (e: Exception) {
+            showGmailPickerDialog()
+        }
     }
 
     /** Device Google/Gmail accounts via AccountManager (needs GET_ACCOUNTS). */
@@ -1376,15 +1544,19 @@ class MainActivity : AppCompatActivity() {
 
     private fun showGmailPicker(mailIn: EditText, pwIn: EditText) {
         pickerMailIn = mailIn; pickerPwIn = pwIn
-        if (hasPerm(Manifest.permission.GET_ACCOUNTS)) showGmailPickerDialog()
+        // If GET_ACCOUNTS was never granted (e.g. the install was updated
+        // from an older version), request it AT THIS MOMENT; the launcher
+        // callback then opens the system account chooser either way.
+        if (hasPerm(Manifest.permission.GET_ACCOUNTS)) openSystemAccountChooser()
         else accountsPermLauncher.launch(Manifest.permission.GET_ACCOUNTS)
     }
 
     /**
-     * Bottom-sheet-style dialog listing the device's Gmail accounts plus
-     * previously used accounts, and «استخدام حساب آخر» to type a different
-     * Gmail. Picking an account starts the Gmail verification-code flow
-     * (startGmailCodeSignIn). Everything stays inside the app.
+     * FALLBACK picker (in-app list), used only when the system account
+     * chooser is unavailable or was cancelled: lists the device's Gmail
+     * accounts (when visible) plus previously used accounts, and
+     * «استخدام حساب آخر» to type a different Gmail. Picking an account
+     * starts the Gmail verification-code flow (startGmailCodeSignIn).
      */
     private fun showGmailPickerDialog() {
         val mailIn = pickerMailIn ?: return
@@ -1540,7 +1712,7 @@ class MainActivity : AppCompatActivity() {
                 inputType = android.text.InputType.TYPE_CLASS_TEXT or
                     android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
             }
-            c.addView(pwIn)
+            c.addView(passwordRow(pwIn))
             // (a) Primary button: big «تسجيل الدخول» for the typed Gmail + password.
             val signInBtn = goldBtn(Lang.t("btn_signin"))
             signInBtn.setOnClickListener {
@@ -1628,7 +1800,7 @@ class MainActivity : AppCompatActivity() {
                 inputType = android.text.InputType.TYPE_CLASS_TEXT or
                     android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
             }
-            pwc.addView(oldIn); pwc.addView(newIn)
+            pwc.addView(passwordRow(oldIn)); pwc.addView(passwordRow(newIn))
             val b = goldBtn(Lang.t("change_pw"))
             b.setOnClickListener {
                 val stored = Store.findUser(me)?.optString("pwHash") ?: ""
@@ -1776,6 +1948,37 @@ class MainActivity : AppCompatActivity() {
             13f))
         col.addView(profits)
 
+        // --- CHANGE ADMIN PASSWORD — prominent section at the TOP of the
+        // panel (first thing after the profits summary, impossible to miss):
+        // current password + new password (both with eye toggles) and a gold
+        // save button. The stored value stays a salted hash in the encrypted
+        // store (Store.adminPwHash). ---
+        val pwTop = card()
+        pwTop.addView(tv(Lang.t("change_pw"), 18f, true, Color.parseColor("#8A6800")))
+        val curPwIn = input(Lang.t("field_old_pw")).apply {
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or
+                android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+        }
+        pwTop.addView(passwordRow(curPwIn))
+        val newPwInTop = input(Lang.t("field_new_pw")).apply {
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or
+                android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+        }
+        pwTop.addView(passwordRow(newPwInTop))
+        val savePwBtn = goldBtn(Lang.t("btn_save_new_pw"))
+        savePwBtn.setOnClickListener {
+            if (!Store.checkAdminPassword(curPwIn.text.toString())) {
+                toast(Lang.t("invalid_admin_pw")); return@setOnClickListener
+            }
+            val np = newPwInTop.text.toString()
+            if (np.length < 6) return@setOnClickListener
+            Store.adminPwHash = saltedHash(np)
+            toast(Lang.t("pw_changed"))
+            showTab("account")
+        }
+        pwTop.addView(savePwBtn)
+        col.addView(pwTop)
+
         // --- payment methods CRUD (stored encrypted; buyer sees active ones) ---
         val pm = card()
         pm.addView(tv(Lang.t("payment_methods"), 16f, true))
@@ -1843,31 +2046,8 @@ class MainActivity : AppCompatActivity() {
         pm.addView(pmAdd)
         col.addView(pm)
 
-        // --- change admin password (stored only as SHA-256 hash) ---
-        val pw = card()
-        pw.addView(tv(Lang.t("change_pw"), 16f, true))
-        val oldIn = input(Lang.t("field_old_pw")).apply {
-            inputType = android.text.InputType.TYPE_CLASS_TEXT or
-                android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
-        }
-        val newIn = input(Lang.t("field_new_pw")).apply {
-            inputType = android.text.InputType.TYPE_CLASS_TEXT or
-                android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
-        }
-        pw.addView(oldIn); pw.addView(newIn)
-        val pwBtn = goldBtn(Lang.t("change_pw"))
-        pwBtn.setOnClickListener {
-            if (!Store.checkAdminPassword(oldIn.text.toString())) {
-                toast(Lang.t("invalid_admin_pw")); return@setOnClickListener
-            }
-            val np = newIn.text.toString()
-            if (np.length < 6) return@setOnClickListener
-            Store.adminPwHash = sha256Hex(np)
-            toast(Lang.t("pw_changed"))
-            showTab("account")
-        }
-        pw.addView(pwBtn)
-        col.addView(pw)
+        // (The change-admin-password section lives at the TOP of this panel,
+        // right after the profits summary — see above.)
 
         // --- ALL DEALS, split: pending my approval vs completed/released ---
         col.addView(tv(Lang.t("all_orders"), 17f, true, Color.parseColor("#E8B923")))

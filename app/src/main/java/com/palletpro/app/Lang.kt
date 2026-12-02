@@ -83,6 +83,12 @@ object Lang {
         "all_orders" to "كل الطلبات", "filter_all" to "الكل",
         "change_pw" to "تغيير كلمة سر الأدمن", "field_old_pw" to "كلمة السر الحالية",
         "field_new_pw" to "كلمة السر الجديدة", "pw_changed" to "تم تغيير كلمة السر",
+        "btn_save_new_pw" to "حفظ كلمة السر الجديدة", "pw_show" to "إظهار كلمة السر", "pw_hide" to "إخفاء كلمة السر",
+        "location_scope" to "النطاق:", "scope_near" to "📍 القريب مني", "scope_france" to "فرنسا",
+        "scope_other" to "دول أخرى", "scope_all" to "الكل", "field_country" to "الدولة",
+        "country_france" to "فرنسا", "country_belgium" to "بلجيكا", "country_germany" to "ألمانيا",
+        "country_netherlands" to "هولندا", "country_italy" to "إيطاليا", "country_spain" to "إسبانيا",
+        "country_egypt" to "مصر", "country_custom_hint" to "أو اكتب دولة أخرى",
         "signup_title" to "إنشاء حساب جديد", "field_phone" to "رقم الموبايل",
         "field_password" to "كلمة السر", "btn_signup" to "إنشاء الحساب",
         "account_not_found" to "الحساب مش موجود — اعمل حساب جديد الأول",
@@ -103,7 +109,7 @@ object Lang {
         "choose_role_title" to "اختر دورك",
         "choose_role_msg" to "أنت تاجر (بائع) ولا مشتري؟ تقدر تغيّره في أي وقت من تبويب «حسابي».",
         "change_role" to "تغيير الدور",
-        "role_saved" to "تم حفظ الدور", "btn_cancel" to "إلغاء", "admin_use_password" to "حساب الأدمن: سجّل دخول بالباسورد من فضلك", "complete_signup" to "إكمال إنشاء الحساب"
+        "role_saved" to "تم حفظ الدور", "btn_cancel" to "إلغاء", "admin_use_password" to "ده حساب الأدمن — سجّل دخول بالباسورد اللي فوق", "complete_signup" to "إكمال إنشاء الحساب"
     )
 
     private val en = mapOf(
@@ -175,6 +181,12 @@ object Lang {
         "all_orders" to "All orders", "filter_all" to "All",
         "change_pw" to "Change admin password", "field_old_pw" to "Current password",
         "field_new_pw" to "New password", "pw_changed" to "Password changed",
+        "btn_save_new_pw" to "Save new password", "pw_show" to "Show password", "pw_hide" to "Hide password",
+        "location_scope" to "Scope:", "scope_near" to "📍 Near me", "scope_france" to "France",
+        "scope_other" to "Other countries", "scope_all" to "Everywhere", "field_country" to "Country",
+        "country_france" to "France", "country_belgium" to "Belgium", "country_germany" to "Germany",
+        "country_netherlands" to "Netherlands", "country_italy" to "Italy", "country_spain" to "Spain",
+        "country_egypt" to "Egypt", "country_custom_hint" to "Or type another country",
         "signup_title" to "Create a new account", "field_phone" to "Phone number",
         "field_password" to "Password", "btn_signup" to "Create account",
         "account_not_found" to "Account not found — please sign up first",
@@ -195,7 +207,7 @@ object Lang {
         "choose_role_title" to "Choose your role",
         "choose_role_msg" to "Are you a trader (seller) or a buyer? You can change it anytime from the Account tab.",
         "change_role" to "Change role",
-        "role_saved" to "Role saved", "btn_cancel" to "Cancel", "admin_use_password" to "Admin account: please sign in with the password", "complete_signup" to "Finish creating your account"
+        "role_saved" to "Role saved", "btn_cancel" to "Cancel", "admin_use_password" to "This is the admin account — sign in with the password above", "complete_signup" to "Finish creating your account"
     )
 
     private val fr = mapOf(
@@ -267,6 +279,12 @@ object Lang {
         "all_orders" to "Toutes les commandes", "filter_all" to "Tout",
         "change_pw" to "Changer le mot de passe admin", "field_old_pw" to "Mot de passe actuel",
         "field_new_pw" to "Nouveau mot de passe", "pw_changed" to "Mot de passe modifié",
+        "btn_save_new_pw" to "Enregistrer le nouveau mot de passe", "pw_show" to "Afficher le mot de passe", "pw_hide" to "Masquer le mot de passe",
+        "location_scope" to "Zone :", "scope_near" to "📍 Près de moi", "scope_france" to "France",
+        "scope_other" to "Autres pays", "scope_all" to "Partout", "field_country" to "Pays",
+        "country_france" to "France", "country_belgium" to "Belgique", "country_germany" to "Allemagne",
+        "country_netherlands" to "Pays-Bas", "country_italy" to "Italie", "country_spain" to "Espagne",
+        "country_egypt" to "Égypte", "country_custom_hint" to "Ou saisissez un autre pays",
         "signup_title" to "Créer un compte", "field_phone" to "Numéro de téléphone",
         "field_password" to "Mot de passe", "btn_signup" to "Créer le compte",
         "account_not_found" to "Compte introuvable — inscrivez-vous d'abord",
@@ -287,7 +305,7 @@ object Lang {
         "choose_role_title" to "Choisissez votre rôle",
         "choose_role_msg" to "Êtes-vous commerçant (vendeur) ou acheteur ? Vous pouvez le changer à tout moment depuis l'onglet Compte.",
         "change_role" to "Changer de rôle",
-        "role_saved" to "Rôle enregistré", "btn_cancel" to "Annuler", "admin_use_password" to "Compte admin : connectez-vous avec le mot de passe", "complete_signup" to "Terminer la création du compte"
+        "role_saved" to "Rôle enregistré", "btn_cancel" to "Annuler", "admin_use_password" to "C'est le compte admin — connectez-vous avec le mot de passe ci-dessus", "complete_signup" to "Terminer la création du compte"
     )
 
     private val it = mapOf(
@@ -359,6 +377,12 @@ object Lang {
         "all_orders" to "Tutti gli ordini", "filter_all" to "Tutti",
         "change_pw" to "Cambia password admin", "field_old_pw" to "Password attuale",
         "field_new_pw" to "Nuova password", "pw_changed" to "Password cambiata",
+        "btn_save_new_pw" to "Salva la nuova password", "pw_show" to "Mostra password", "pw_hide" to "Nascondi password",
+        "location_scope" to "Ambito:", "scope_near" to "📍 Vicino a me", "scope_france" to "Francia",
+        "scope_other" to "Altri paesi", "scope_all" to "Ovunque", "field_country" to "Paese",
+        "country_france" to "Francia", "country_belgium" to "Belgio", "country_germany" to "Germania",
+        "country_netherlands" to "Paesi Bassi", "country_italy" to "Italia", "country_spain" to "Spagna",
+        "country_egypt" to "Egitto", "country_custom_hint" to "Oppure scrivi un altro paese",
         "signup_title" to "Crea un account", "field_phone" to "Numero di telefono",
         "field_password" to "Password", "btn_signup" to "Crea account",
         "account_not_found" to "Account non trovato — registrati prima",
@@ -379,7 +403,7 @@ object Lang {
         "choose_role_title" to "Scegli il tuo ruolo",
         "choose_role_msg" to "Sei un commerciante (venditore) o un acquirente? Puoi cambiarlo in qualsiasi momento dalla scheda Account.",
         "change_role" to "Cambia ruolo",
-        "role_saved" to "Ruolo salvato", "btn_cancel" to "Annulla", "admin_use_password" to "Account admin: accedi con la password", "complete_signup" to "Completa la creazione dell'account"
+        "role_saved" to "Ruolo salvato", "btn_cancel" to "Annulla", "admin_use_password" to "Questo è l'account admin — accedi con la password qui sopra", "complete_signup" to "Completa la creazione dell'account"
     )
 
     private val maps = mapOf("ar" to ar, "en" to en, "fr" to fr, "it" to it)

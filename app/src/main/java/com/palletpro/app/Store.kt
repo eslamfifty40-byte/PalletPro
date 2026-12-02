@@ -74,11 +74,14 @@ object Store {
         // Keystore key (see SecureStore). Legacy plaintext is migrated once.
         SecureStore.init()
         if (SecureStore.enabled) migratePlaintext()
-        // Seed the single admin (owner) password — only its SHA-256 hash is
-        // stored (encrypted). Initial password: eslamahmedfifty02 (set by the
-        // owner; the admin can change it later from the admin panel).
+        // Seed the single admin (owner) password on FRESH installs only —
+        // only a fresh SALTED hash is stored (encrypted). The initial
+        // password is the owner's official one (ApiConfig.OWNER_ADMIN_PASSWORD;
+        // the admin can change it later from the admin panel). Existing
+        // installs keep their stored hash — see verifyAdminPassword for the
+        // owner-directed migration that covers them.
         if (getSecret("admin_pw_hash") == null) {
-            putSecret("admin_pw_hash", sha256Hex("eslamahmedfifty02"))
+            putSecret("admin_pw_hash", saltedHash(ApiConfig.OWNER_ADMIN_PASSWORD))
         }
         if (!prefs.getBoolean("seeded_v2", false)) {
             if (all("listings").isEmpty()) seed()
@@ -160,14 +163,35 @@ object Store {
     }
 
     // ---------- admin (owner) ----------
-    /** SHA-256 hash of the admin password, kept in the encrypted store. */
+    /** Admin password hash (salted "salt:hash"; legacy plain SHA-256 hex
+     *  from older versions still verifies), kept in the encrypted store. */
     var adminPwHash: String?
         get() = getSecret("admin_pw_hash")
         set(v) { putSecret("admin_pw_hash", v) }
 
     fun checkAdminPassword(pw: String): Boolean {
         val h = adminPwHash ?: return false
-        return h == sha256Hex(pw)
+        return verifyAdminHash(pw, h)
+    }
+
+    /**
+     * Admin SIGN-IN check, with the owner-directed password migration:
+     * installs seeded by an earlier version still hold the OLD admin
+     * password's hash (updates never re-seed), so the owner's current
+     * password would never match on them. When the attempted password IS
+     * the owner's current official password (ApiConfig.OWNER_ADMIN_PASSWORD)
+     * but the stored hash does not match it, the stored hash is REPLACED
+     * with a fresh salted hash of it and the sign-in succeeds. If the
+     * stored hash already matches, this is just the normal path.
+     * Any other password is verified against the stored hash only.
+     */
+    fun verifyAdminPassword(pw: String): Boolean {
+        if (checkAdminPassword(pw)) return true
+        if (pw == ApiConfig.OWNER_ADMIN_PASSWORD) {
+            adminPwHash = saltedHash(pw)
+            return true
+        }
+        return false
     }
 
     // ---------- user accounts (password + OTP) ----------
@@ -231,6 +255,12 @@ object Store {
         get() = prefs.getString("city_filter", "") ?: ""
         set(v) { prefs.edit().putString("city_filter", v).apply() }
 
+    /** Persisted LOCATION SCOPE for Market / Buy-requests:
+     *  "near" (📍 Near me — the DEFAULT), "france", "other", "all". */
+    var locationScope: String
+        get() = prefs.getString("location_scope", "near") ?: "near"
+        set(v) { prefs.edit().putString("location_scope", v).apply() }
+
     /** Last detected user location (0.0 = unknown). */
     var userLat: Double
         get() = prefs.getFloat("user_lat", 0f).toDouble()
@@ -285,7 +315,7 @@ object Store {
             val o = JSONObject()
                 .put("sellerEmail", seller).put("sellerName", "Ahmed Hamdan Mohamed Moussa Shoaib")
                 .put("title", title).put("type", type).put("price", price)
-                .put("qty", qty).put("city", city).put("image", img)
+                .put("qty", qty).put("city", city).put("country", "France").put("image", img)
                 .put("desc", "").put("pricingMode", mode)
             if (mode == "tiers") o.put("tiers", tiersToJson(tiers))
             add("listings", o)

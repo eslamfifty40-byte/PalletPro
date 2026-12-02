@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Android 14+ (API 34+): same icon-free splash as values-v31, plus
+         windowSplashScreenBehavior=icon_never so the system NEVER draws
+         the launcher icon on the splash, even on OEM skins that would
+         otherwise prefer showing it. -->
+    <style name="Theme.PalletPro" parent="Theme.AppCompat.NoActionBar">
+        <item name="android:windowBackground">#14100B</item>
+        <item name="android:statusBarColor">#14100B</item>
+        <item name="android:navigationBarColor">#14100B</item>
+        <item name="colorPrimary">#C99700</item>
+        <item name="colorPrimaryDark">#8A6800</item>
+        <item name="colorAccent">#E8B923</item>
+        <item name="android:windowSplashScreenBackground">#14100B</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/splash_transparent</item>
+        <item name="android:windowSplashScreenIconBackgroundColor">@android:color/transparent</item>
+        <item name="android:windowSplashScreenBehavior">icon_never</item>
+    </style>
+</resources>
