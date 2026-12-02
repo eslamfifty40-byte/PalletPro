@@ -761,6 +761,21 @@ object Store {
         add("notifications", n)
     }
 
+    /**
+     * Generates an admin notification for EVERY admin account
+     * (v1.0.18, owner request): ONE record per admin email — the
+     * primary owner AND each co-admin — so a co-admin signed in on
+     * the device sees the order alerts (new order pending, proof
+     * submitted, transfer-status replies, cancellations) in HIS OWN
+     * notification center exactly like the primary, each with his own
+     * read/dismiss state. (Older records used the shared "ADMIN"
+     * target, which notificationsFor still honors for visibility; new
+     * order events are generated per-account through here.)
+     */
+    fun notifyAdmins(text: String, orderId: String = "", kind: String = "") {
+        for (email in adminEmails) notify(email, text, orderId, kind)
+    }
+
     fun notificationsFor(email: String?): List<JSONObject> {
         // Per-user DELETED (dismissed) notifications never show again for
         // THIS user; broadcast/admin records are shared, so deletion is a

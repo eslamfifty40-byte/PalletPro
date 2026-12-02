@@ -49,6 +49,12 @@ object Mailer {
      * background thread; [onResult] (also invoked off the UI thread —
      * callers wrap with runOnUiThread) reports the REAL outcome.
      * Returns false immediately when mail is not configured.
+     *
+     * RECIPIENT DISCIPLINE (owner's explicit rule): a code is sent
+     * ONLY to [email] — the single mailbox the code belongs to (the
+     * registering/resetting user, or the owner mailbox for the
+     * admin-recovery code). Codes are NEVER fanned out to the admins
+     * list; [notifyAdmins] is for deal alerts only.
      */
     fun sendCode(email: String, code: String, onResult: ((Boolean) -> Unit)? = null): Boolean {
         if (!isConfigured()) return false
@@ -68,10 +74,11 @@ object Mailer {
 
     /**
      * Immediately emails an important-event notification to the owner
-     * inbox ([ApiConfig.OWNER_NOTIFICATION_EMAIL]). Amounts are allowed
-     * in these emails — they go ONLY to the owner. Background thread;
-     * silently no-ops while mail is not configured (in-app notifications
-     * remain the source of truth).
+     * inbox ([ApiConfig.OWNER_NOTIFICATION_EMAIL]) ONLY. Background
+     * thread; silently no-ops while mail is not configured (in-app
+     * notifications remain the source of truth). Deal alerts no longer
+     * use this — they go through [notifyAdmins]; this remains the
+     * owner-exclusive channel.
      */
     fun notifyOwner(subject: String, body: String) {
         if (!isConfigured()) return
@@ -80,6 +87,40 @@ object Mailer {
                 sendMailSync(ApiConfig.OWNER_NOTIFICATION_EMAIL, subject, body)
             } catch (e: Exception) {
                 // Best-effort: in-app notifications remain the source of truth.
+            }
+        }.start()
+    }
+
+    /**
+     * DEAL-ALERT email to EVERY admin (v1.0.18, owner request): the
+     * primary owner mailbox AND each co-admin's Gmail receive the
+     * buy/sell/order event alerts (new orders, proof submissions,
+     * transfer-status replies, new listings / buy requests / offers).
+     * Amounts, including the per-deal commission, are allowed — the
+     * recipients are all admins (owner decision: co-admins see deal
+     * figures and profit totals; app-wide totals live only in the
+     * app, never in email).
+     *
+     * HARD SEPARATION from code mail (owner's explicit rule):
+     * verification codes, password-reset codes and the admin-recovery
+     * code are NEVER sent through here. Codes go exclusively through
+     * [sendCode] to the ONE mailbox the code belongs to — a user's
+     * code to that user only, and the admin-recovery code to the
+     * owner mailbox only. No co-admin ever receives a code.
+     *
+     * Background thread; silently no-ops while mail is not configured.
+     */
+    fun notifyAdmins(subject: String, body: String) {
+        if (!isConfigured()) return
+        val recipients = Store.adminEmails
+        Thread {
+            for (to in recipients) {
+                try {
+                    sendMailSync(to, subject, body)
+                } catch (e: Exception) {
+                    // Best-effort per recipient: one bad address never
+                    // blocks the other admins' copies.
+                }
             }
         }.start()
     }

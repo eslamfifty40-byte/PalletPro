@@ -2304,9 +2304,9 @@ class MainActivity : AppCompatActivity() {
                     .put("commission", total * ApiConfig.COMMISSION_RATE)
                     .put("stockReserved", true)
                     .put("status", "PENDING_ADMIN"))
-                Store.notify("ADMIN", Lang.t("n_admin_new_order") + " " + l.optString("title"))
-                // Owner email (amounts allowed — owner only): new order pending admin.
-                Mailer.notifyOwner(
+                Store.notifyAdmins(Lang.t("n_admin_new_order") + " " + l.optString("title"))
+                // Deal-alert email to ALL admins (v1.0.18): primary + co-admins.
+                Mailer.notifyAdmins(
                     "PALLET PRO — New order (PENDING ADMIN APPROVAL)",
                     "Listing: ${l.optString("title")}\nBuyer: $buyerName ($me) · $buyerPhone\n" +
                         "Delivery: ${if (ship) "ship to: $buyerAddress" else "pickup at trader"}\n" +
@@ -2477,8 +2477,8 @@ class MainActivity : AppCompatActivity() {
             Store.add("listings", o)
             // Broadcast: a NEW listing notifies ALL clients
             Store.notify("ALL", Lang.t("n_new_listing") + " " + title)
-            // Owner email: new listing posted.
-            Mailer.notifyOwner(
+            // Deal-alert email to ALL admins (v1.0.18): new listing posted.
+            Mailer.notifyAdmins(
                 "PALLET PRO — New listing posted",
                 "Title: $title\nSeller: ${Store.sessionName} (${Store.sessionEmail})\n" +
                     "City: ${o.optString("city")} · Stock: ${o.optInt("qty")} · From: ${money(bestPrice(o))}")
@@ -2570,8 +2570,8 @@ class MainActivity : AppCompatActivity() {
                 .put("country", countryChoice.canonical)
                 .put("targetPrice", targetIn.text.toString().toDoubleOrNull() ?: 0.0)
                 .put("image", formImageRef))
-            // Owner email: new buy request posted.
-            Mailer.notifyOwner(
+            // Deal-alert email to ALL admins (v1.0.18): new buy request posted.
+            Mailer.notifyAdmins(
                 "PALLET PRO — New buy request",
                 "Type: ${spinnerType(typeSp)}\nBy: ${Store.sessionName} (${Store.sessionEmail})\n" +
                     "Qty: ${qtyIn.text} · City: ${cityIn.text} · Target: ${money(targetIn.text.toString().toDoubleOrNull() ?: 0.0)}")
@@ -2663,10 +2663,10 @@ class MainActivity : AppCompatActivity() {
                             .put("qty", of.optInt("qty")).put("unitPrice", of.optDouble("price"))
                             .put("total", total).put("commission", total * ApiConfig.COMMISSION_RATE)
                             .put("status", "PENDING_ADMIN"))
-                        Store.notify("ADMIN", Lang.t("n_admin_new_order") + " " +
+                        Store.notifyAdmins(Lang.t("n_admin_new_order") + " " +
                             typeLabel(r.optString("type")) + " — " + r.optString("city"))
-                        // Owner email (amounts allowed — owner only): deal pending admin.
-                        Mailer.notifyOwner(
+                        // Deal-alert email to ALL admins (v1.0.18).
+                        Mailer.notifyAdmins(
                             "PALLET PRO — New deal from accepted offer (PENDING ADMIN APPROVAL)",
                             "Listing: ${typeLabel(r.optString("type"))} — ${r.optString("city")}\n" +
                                 "Buyer: ${Store.sessionName} ($me)\nSeller: ${of.optString("offererName")} (${of.optString("offererEmail")})\n" +
@@ -2696,8 +2696,8 @@ class MainActivity : AppCompatActivity() {
                     .put("price", p).put("qty", qtyIn.text.toString().toIntOrNull() ?: 0)
                     .put("message", msgIn.text.toString().trim()))
                 Store.notify(r.optString("ownerEmail"), Lang.t("n_offer"))
-                // Owner email: new offer on a buy request.
-                Mailer.notifyOwner(
+                // Deal-alert email to ALL admins (v1.0.18): new offer on a buy request.
+                Mailer.notifyAdmins(
                     "PALLET PRO — New offer on a buy request",
                     "Request: ${typeLabel(r.optString("type"))} — ${r.optString("city")} (by ${r.optString("ownerName")})\n" +
                         "Offer by: ${Store.sessionName} ($me)\n" +
@@ -3931,14 +3931,16 @@ class MainActivity : AppCompatActivity() {
         // incoming count rows; tapping a row opens the full list.
         col.addView(ordersStatsBlock(me))
 
-        // PRIMARY ADMIN ONLY (v1.0.17, audit fix #3): app-wide
-        // collected-commission totals are visible exclusively to the
-        // primary admin session (the owner mailbox). The old gate —
-        // the seeded seller's email OR any admin role — leaked the
-        // totals to the seeded seller (a plain trader) and to every
-        // co-admin; both are now excluded, here and in the panel's
-        // profits block alike.
-        if (isPrimaryAdminSession()) {
+        // ADMIN SESSION (owner decision update, v1.0.18 — supersedes
+        // the v1.0.17 primary-only restriction): app-wide collected-
+        // commission totals are visible to ANY live admin session —
+        // the primary AND his co-admins, who the owner has decided get
+        // everything in the app. The gate is STRICTLY isAdminSession()
+        // (checked live against the admins list): the seeded seller
+        // account and every non-admin remain excluded — the v1.0.17
+        // leak to the seeded seller stays closed. Same gate in the
+        // panel's profits block.
+        if (isAdminSession()) {
             val releasedOrders = Store.all("orders").filter { it.optString("status") == "RELEASED" }
             val collected = releasedOrders.sumOf { it.optDouble("commission") }
             val ownerCard = card()
@@ -4381,9 +4383,9 @@ class MainActivity : AppCompatActivity() {
                     // Proof sent: a promised-transfer reminder (if any)
                     // has served its purpose — cancel it.
                     cancelPayReminder(o.optString("id"))
-                    Store.notify("ADMIN", Lang.t("n_admin_proof") + " " + o.optString("title"))
-                    // Owner email (amounts allowed — owner only): proof to review.
-                    Mailer.notifyOwner(
+                    Store.notifyAdmins(Lang.t("n_admin_proof") + " " + o.optString("title"))
+                    // Deal-alert email to ALL admins (v1.0.18): proof to review.
+                    Mailer.notifyAdmins(
                         "PALLET PRO — Payment proof submitted, review it",
                         "Order: ${o.optString("title")}\n" +
                             "Buyer: ${o.optString("buyerName")} (${o.optString("buyerEmail")})\n" +
@@ -4479,10 +4481,10 @@ class MainActivity : AppCompatActivity() {
             "NOT_PAID" -> Lang.t("pay_reply_val_notpaid")
             else -> String.format(Lang.t("pay_reply_val_promised"), timeStr)
         }
-        Store.notify("ADMIN",
+        Store.notifyAdmins(
             Lang.t("n_pay_reply_title") + " — " + o.optString("title") + "\n" +
                 o.optString("buyerName") + ": " + statusText)
-        Mailer.notifyOwner(
+        Mailer.notifyAdmins(
             "PALLET PRO — Buyer transfer status",
             "Order: ${o.optString("title")}\n" +
                 "Buyer: ${o.optString("buyerName")} (${o.optString("buyerEmail")})\n" +
@@ -4750,14 +4752,14 @@ class MainActivity : AppCompatActivity() {
             col.addView(tv(Lang.t("admin_mailbox") + " " + ApiConfig.OWNER_NOTIFICATION_EMAIL, 12f))
         }
 
-        // --- PROFITS — PRIMARY ADMIN ONLY (v1.0.17, audit fix #3):
-        // app-wide commission totals belong to the owner alone. The
-        // block used to render for ANY admin session, so every
-        // co-admin saw the platform's total earnings; it is now gated
-        // on the primary session exactly like the Account owner card.
-        // (Co-admins keep every OPERATIONAL power — deals, content,
-        // payment methods, prices — just never the owner's totals.) ---
-        if (isPrimaryAdminSession()) {
+        // --- PROFITS — ADMIN SESSION (owner decision update,
+        // v1.0.18, superseding the v1.0.17 primary-only rule): the
+        // owner decided co-admins get EVERYTHING in the app, profit
+        // totals included, so the block renders for any live admin
+        // session — gated STRICTLY on isAdminSession(), exactly like
+        // the Account owner card. Non-admins (including the seeded
+        // seller) never reach this panel at all. ---
+        if (isAdminSession()) {
             val allOrdersForProfit = Store.all("orders")
             val releasedForProfit = allOrdersForProfit.filter { it.optString("status") == "RELEASED" }
             val pendingForProfit = allOrdersForProfit.filter {
@@ -5245,6 +5247,10 @@ class MainActivity : AppCompatActivity() {
                             Store.notify(o.optString("buyerEmail"),
                                 Lang.t("n_order_cancelled") + " " + o.optString("title"))
                             Store.notify(o.optString("sellerEmail"),
+                                Lang.t("n_order_cancelled") + " " + o.optString("title"))
+                            // Every admin account sees the cancellation
+                            // too (v1.0.18, owner request).
+                            Store.notifyAdmins(
                                 Lang.t("n_order_cancelled") + " " + o.optString("title"))
                         }
                         toast(Lang.t("order_cancelled_msg"))
