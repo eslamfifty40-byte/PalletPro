@@ -143,6 +143,10 @@ object Lang {
         "profile_saved" to "تم حفظ الملف الشخصي",
         "profile_sales" to "عمليات بيع مكتملة: %1\$d", "profile_purchases" to "عمليات شراء مكتملة: %1\$d",
         "profile_member_since" to "عضو منذ: %1\$s",
+        "stats_week" to "الأسبوع", "stats_month" to "الشهر", "stats_year" to "السنة",
+        "stats_purchases" to "مشترياتي: %1\$d", "stats_incoming" to "طلبات واردة (بائع): %1\$d",
+        "crop_title" to "ضبط الصورة", "crop_hint" to "اسحب الصورة لتحريكها، وكبّرها بإصبعين أو بالشريط",
+        "generic_error" to "حصلت مشكلة — حاول تاني",
         "phone_private_note" to "رقم تليفونك ما بيظهرش لأي حد — بيظهر بس للطرف التاني في طلبك بعد ما الإدارة تأكد الدفع ويتحرر الطلب",
         "scam_warning" to "⚠️ تحذير من النصب: لا تدفع ثمن البضاعة بتحويل بنكي للبائع — الأفضل الدفع نقدًا عند استلام بضاعتك"
     )
@@ -271,6 +275,10 @@ object Lang {
         "profile_saved" to "Profile saved",
         "profile_sales" to "Completed sales: %1\$d", "profile_purchases" to "Completed purchases: %1\$d",
         "profile_member_since" to "Member since: %1\$s",
+        "stats_week" to "Week", "stats_month" to "Month", "stats_year" to "Year",
+        "stats_purchases" to "My purchases: %1\$d", "stats_incoming" to "Incoming orders (seller): %1\$d",
+        "crop_title" to "Adjust photo", "crop_hint" to "Drag to move the photo; pinch or use the slider to zoom",
+        "generic_error" to "Something went wrong — try again",
         "phone_private_note" to "Your phone number is never shown to anyone — it appears only to the other party of your order after the admin confirms the payment and the order is released",
         "scam_warning" to "⚠️ Scam warning: do not pay for the goods by bank transfer to the seller — it is safer to pay in cash when you receive your goods"
     )
@@ -399,6 +407,10 @@ object Lang {
         "profile_saved" to "Profil enregistré",
         "profile_sales" to "Ventes terminées : %1\$d", "profile_purchases" to "Achats terminés : %1\$d",
         "profile_member_since" to "Membre depuis : %1\$s",
+        "stats_week" to "Semaine", "stats_month" to "Mois", "stats_year" to "Année",
+        "stats_purchases" to "Mes achats : %1\$d", "stats_incoming" to "Commandes reçues (vendeur) : %1\$d",
+        "crop_title" to "Ajuster la photo", "crop_hint" to "Faites glisser pour déplacer ; pincez ou utilisez le curseur pour zoomer",
+        "generic_error" to "Un problème est survenu — réessayez",
         "phone_private_note" to "Votre numéro de téléphone n'est jamais affiché à qui que ce soit — il n'apparaît à l'autre partie de votre commande qu'après la confirmation du paiement par l'admin et la libération de la commande",
         "scam_warning" to "⚠️ Attention aux arnaques : ne payez pas les marchandises par virement bancaire au vendeur — il est plus sûr de payer en espèces lorsque vous recevez vos marchandises"
     )
@@ -527,6 +539,10 @@ object Lang {
         "profile_saved" to "Profilo salvato",
         "profile_sales" to "Vendite completate: %1\$d", "profile_purchases" to "Acquisti completati: %1\$d",
         "profile_member_since" to "Membro dal: %1\$s",
+        "stats_week" to "Settimana", "stats_month" to "Mese", "stats_year" to "Anno",
+        "stats_purchases" to "I miei acquisti: %1\$d", "stats_incoming" to "Ordini in arrivo (venditore): %1\$d",
+        "crop_title" to "Regola la foto", "crop_hint" to "Trascina per spostare; pizzica o usa il cursore per zoomare",
+        "generic_error" to "Si è verificato un problema — riprova",
         "phone_private_note" to "Il tuo numero di telefono non viene mai mostrato a nessuno — appare solo all'altra parte del tuo ordine dopo che l'admin ha confermato il pagamento e l'ordine è stato rilasciato",
         "scam_warning" to "⚠️ Attenzione alle truffe: non pagare la merce tramite bonifico bancario al venditore — è più sicuro pagare in contanti quando ricevi la merce"
     )
@@ -655,6 +671,10 @@ object Lang {
         "profile_saved" to "Perfil guardado",
         "profile_sales" to "Ventas completadas: %1\$d", "profile_purchases" to "Compras completadas: %1\$d",
         "profile_member_since" to "Miembro desde: %1\$s",
+        "stats_week" to "Semana", "stats_month" to "Mes", "stats_year" to "Año",
+        "stats_purchases" to "Mis compras: %1\$d", "stats_incoming" to "Pedidos recibidos (vendedor): %1\$d",
+        "crop_title" to "Ajustar la foto", "crop_hint" to "Arrastra para mover; pellizca o usa el control deslizante para ampliar",
+        "generic_error" to "Algo salió mal — inténtalo de nuevo",
         "phone_private_note" to "Tu número de teléfono nunca se muestra a nadie — solo aparece a la otra parte de tu pedido después de que la administración confirme el pago y el pedido sea liberado",
         "scam_warning" to "⚠️ Advertencia de estafa: no pagues la mercancía por transferencia bancaria al vendedor — es más seguro pagar en efectivo cuando recibas tu mercancía"
     )
@@ -783,6 +803,10 @@ object Lang {
         "profile_saved" to "Perfil guardado",
         "profile_sales" to "Vendas concluídas: %1\$d", "profile_purchases" to "Compras concluídas: %1\$d",
         "profile_member_since" to "Membro desde: %1\$s",
+        "stats_week" to "Semana", "stats_month" to "Mês", "stats_year" to "Ano",
+        "stats_purchases" to "As minhas compras: %1\$d", "stats_incoming" to "Encomendas recebidas (vendedor): %1\$d",
+        "crop_title" to "Ajustar a foto", "crop_hint" to "Arraste para mover; belisque ou use o controle deslizante para ampliar",
+        "generic_error" to "Algo correu mal — tente novamente",
         "phone_private_note" to "O seu número de telefone nunca é mostrado a ninguém — só aparece à outra parte da sua encomenda depois de a administração confirmar o pagamento e a encomenda ser libertada",
         "scam_warning" to "⚠️ Aviso de burla: não pague a mercadoria por transferência bancária ao vendedor — é mais seguro pagar em numerário quando receber a sua mercadoria"
     )
@@ -911,6 +935,10 @@ object Lang {
         "profile_saved" to "Profil gespeichert",
         "profile_sales" to "Abgeschlossene Verkäufe: %1\$d", "profile_purchases" to "Abgeschlossene Käufe: %1\$d",
         "profile_member_since" to "Mitglied seit: %1\$s",
+        "stats_week" to "Woche", "stats_month" to "Monat", "stats_year" to "Jahr",
+        "stats_purchases" to "Meine Käufe: %1\$d", "stats_incoming" to "Eingehende Bestellungen (Verkäufer): %1\$d",
+        "crop_title" to "Foto anpassen", "crop_hint" to "Ziehen zum Verschieben; mit zwei Fingern oder dem Regler zoomen",
+        "generic_error" to "Etwas ist schiefgelaufen — versuchen Sie es erneut",
         "phone_private_note" to "Ihre Telefonnummer wird niemandem gezeigt — sie erscheint der anderen Partei Ihrer Bestellung erst, nachdem die Verwaltung die Zahlung bestätigt hat und die Bestellung freigegeben wurde",
         "scam_warning" to "⚠️ Betrugswarnung: Zahlen Sie die Ware nicht per Banküberweisung an den Verkäufer — es ist sicherer, bar zu zahlen, wenn Sie Ihre Ware erhalten"
     )
@@ -1039,6 +1067,10 @@ object Lang {
         "profile_saved" to "Profiel opgeslagen",
         "profile_sales" to "Voltooide verkopen: %1\$d", "profile_purchases" to "Voltooide aankopen: %1\$d",
         "profile_member_since" to "Lid sinds: %1\$s",
+        "stats_week" to "Week", "stats_month" to "Maand", "stats_year" to "Jaar",
+        "stats_purchases" to "Mijn aankopen: %1\$d", "stats_incoming" to "Binnenkomende bestellingen (verkoper): %1\$d",
+        "crop_title" to "Foto aanpassen", "crop_hint" to "Sleep om te verplaatsen; knijp of gebruik de schuifregelaar om te zoomen",
+        "generic_error" to "Er ging iets mis — probeer het opnieuw",
         "phone_private_note" to "Je telefoonnummer wordt aan niemand getoond — het verschijnt alleen bij de andere partij van je bestelling nadat de beheerder de betaling heeft bevestigd en de bestelling is vrijgegeven",
         "scam_warning" to "⚠️ Oplichtingswaarschuwing: betaal de goederen niet per bankoverschrijving aan de verkoper — het is veiliger om contant te betalen wanneer je je goederen ontvangt"
     )
@@ -1167,6 +1199,10 @@ object Lang {
         "profile_saved" to "Profil zapisany",
         "profile_sales" to "Zakończone sprzedaże: %1\$d", "profile_purchases" to "Zakończone zakupy: %1\$d",
         "profile_member_since" to "Członek od: %1\$s",
+        "stats_week" to "Tydzień", "stats_month" to "Miesiąc", "stats_year" to "Rok",
+        "stats_purchases" to "Moje zakupy: %1\$d", "stats_incoming" to "Zamówienia przychodzące (sprzedawca): %1\$d",
+        "crop_title" to "Dostosuj zdjęcie", "crop_hint" to "Przeciągnij, aby przesunąć; uszczypnij lub użyj suwaka, aby powiększyć",
+        "generic_error" to "Coś poszło nie tak — spróbuj ponownie",
         "phone_private_note" to "Twój numer telefonu nigdy nikomu nie jest pokazywany — pojawia się drugiej stronie Twojego zamówienia dopiero po potwierdzeniu płatności przez administratora i zwolnieniu zamówienia",
         "scam_warning" to "⚠️ Ostrzeżenie przed oszustwem: nie płać za towar przelewem bankowym sprzedawcy — bezpieczniej jest zapłacić gotówką przy odbiorze towaru"
     )
@@ -1295,6 +1331,10 @@ object Lang {
         "profile_saved" to "Profil salvat",
         "profile_sales" to "Vânzări finalizate: %1\$d", "profile_purchases" to "Achiziții finalizate: %1\$d",
         "profile_member_since" to "Membru din: %1\$s",
+        "stats_week" to "Săptămână", "stats_month" to "Lună", "stats_year" to "An",
+        "stats_purchases" to "Cumpărările mele: %1\$d", "stats_incoming" to "Comenzi primite (vânzător): %1\$d",
+        "crop_title" to "Ajustează fotografia", "crop_hint" to "Trage pentru a muta; ciupește sau folosește cursorul pentru a mări",
+        "generic_error" to "Ceva nu a mers bine — încercați din nou",
         "phone_private_note" to "Numărul tău de telefon nu este arătat nimănui — apare celeilalte părți a comenzii tale doar după ce administratorul confirmă plata și comanda este eliberată",
         "scam_warning" to "⚠️ Avertisment de fraudă: nu plăti marfa prin transfer bancar către vânzător — este mai sigur să plătești numerar la primirea mărfii"
     )

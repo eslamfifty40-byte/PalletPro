@@ -9,8 +9,12 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Matrix
+import android.graphics.Paint
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
@@ -20,6 +24,7 @@ import android.provider.MediaStore
 import android.text.Editable
 import android.text.TextWatcher
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.widget.AdapterView
@@ -34,6 +39,7 @@ import android.widget.ProgressBar
 import android.widget.RadioButton
 import android.widget.RadioGroup
 import android.widget.ScrollView
+import android.widget.SeekBar
 import android.widget.Spinner
 import android.widget.TextView
 import android.widget.Toast
@@ -201,9 +207,14 @@ class MainActivity : AppCompatActivity() {
 
     private val profileCameraLauncher = registerForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
         if (ok && profileCameraFile != null) {
-            profileImageRef = "file:" + profileCameraFile!!.absolutePath
-            profilePreview?.let { loadInto(it, profileImageRef) }
-            profilePhotoStatus?.text = Lang.t("photo_ok")
+            val ref = "file:" + profileCameraFile!!.absolutePath
+            val bmp = decodeBitmapForCrop(ref)
+            if (bmp != null) showProfileCropDialog(bmp)
+            else { // decode failed — fall back to using the photo as-is
+                profileImageRef = ref
+                profilePreview?.let { loadInto(it, profileImageRef) }
+                profilePhotoStatus?.text = Lang.t("photo_ok")
+            }
         }
     }
 
@@ -212,21 +223,250 @@ class MainActivity : AppCompatActivity() {
             try {
                 contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
             } catch (e: Exception) { /* read permission may still work for session */ }
-            profileImageRef = uri.toString()
-            profilePreview?.let { loadInto(it, profileImageRef) }
-            profilePhotoStatus?.text = Lang.t("photo_ok")
+            val bmp = decodeBitmapForCrop(uri.toString())
+            if (bmp != null) showProfileCropDialog(bmp)
+            else { // decode failed — fall back to using the photo as-is
+                profileImageRef = uri.toString()
+                profilePreview?.let { loadInto(it, profileImageRef) }
+                profilePhotoStatus?.text = Lang.t("photo_ok")
+            }
         }
     }
 
-    /** Photo picker row for the EDIT-PROFILE dialog, prefilled with the
+    /** Decodes a photo (file: ref or content URI) for the crop step,
+     *  applying EXIF rotation (camera shots) and capping the size at
+     *  2048px so panning/zooming stays smooth. Null on any failure. */
+    private fun decodeBitmapForCrop(ref: String): Bitmap? {
+        return try {
+            var raw: Bitmap? = when {
+                ref.startsWith("file:") ->
+                    BitmapFactory.decodeFile(ref.removePrefix("file:"))
+                else -> contentResolver.openInputStream(Uri.parse(ref))?.use {
+                    BitmapFactory.decodeStream(it)
+                }
+            } ?: return null
+            if (ref.startsWith("file:")) {
+                try {
+                    val exif = android.media.ExifInterface(ref.removePrefix("file:"))
+                    val deg = when (exif.getAttributeInt(
+                        android.media.ExifInterface.TAG_ORIENTATION,
+                        android.media.ExifInterface.ORIENTATION_NORMAL)) {
+                        android.media.ExifInterface.ORIENTATION_ROTATE_90 -> 90f
+                        android.media.ExifInterface.ORIENTATION_ROTATE_180 -> 180f
+                        android.media.ExifInterface.ORIENTATION_ROTATE_270 -> 270f
+                        else -> 0f
+                    }
+                    if (deg != 0f) {
+                        val m = Matrix().apply { postRotate(deg) }
+                        raw = Bitmap.createBitmap(raw!!, 0, 0, raw!!.width, raw!!.height, m, true)
+                    }
+                } catch (e: Exception) { /* keep the unrotated bitmap */ }
+            }
+            val maxDim = maxOf(raw!!.width, raw!!.height)
+            if (maxDim > 2048) {
+                val k = 2048f / maxDim
+                raw = Bitmap.createScaledBitmap(
+                    raw!!, (raw!!.width * k).toInt(), (raw!!.height * k).toInt(), true)
+            }
+            raw
+        } catch (e: Exception) { null }
+    }
+
+    /**
+     * Square crop view for the profile-photo ADJUST step (v1.0.11):
+     * the photo is drawn inside a centered square window; one finger
+     * drags (pan), two fingers pinch to zoom, and a slider zooms too.
+     * The bitmap always COVERS the square (offsets are clamped), so
+     * [result] renders exactly what the user framed — a square bitmap.
+     */
+    private inner class CropView(private val src: Bitmap) : View(this@MainActivity) {
+        private val paint = Paint(Paint.FILTER_BITMAP_FLAG)
+        private var side = 0f; private var sqX = 0f; private var sqY = 0f
+        private var baseScale = 1f   // scale where the bitmap just covers the square
+        private var userScale = 1f   // 1..4 on top of baseScale
+        private var dx = 0f; private var dy = 0f  // bitmap top-left, view coords
+        private var laidOut = false
+        private var lastX = 0f; private var lastY = 0f
+        private var pinchDist = 0f
+
+        override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+            super.onSizeChanged(w, h, oldw, oldh)
+            side = minOf(w, h).toFloat()
+            sqX = (w - side) / 2f; sqY = (h - side) / 2f
+            baseScale = maxOf(side / src.width, side / src.height)
+            if (!laidOut) {
+                laidOut = true
+                val s = baseScale * userScale
+                dx = sqX + (side - src.width * s) / 2f
+                dy = sqY + (side - src.height * s) / 2f
+            }
+            clampOffset()
+        }
+
+        private fun scale() = baseScale * userScale
+
+        private fun clampOffset() {
+            if (side == 0f) return
+            val s = scale()
+            dx = dx.coerceIn(sqX + side - src.width * s, sqX)
+            dy = dy.coerceIn(sqY + side - src.height * s, sqY)
+        }
+
+        /** Zooms around a focus point (square center for the slider,
+         *  pinch midpoint for fingers), keeping that point fixed. */
+        fun zoomTo(newUser: Float, focusX: Float, focusY: Float) {
+            val oldS = scale()
+            userScale = newUser.coerceIn(1f, 4f)
+            val newS = scale()
+            if (oldS > 0f) {
+                dx = focusX - (focusX - dx) * (newS / oldS)
+                dy = focusY - (focusY - dy) * (newS / oldS)
+            }
+            clampOffset(); invalidate()
+        }
+
+        fun zoomFraction(): Float = (userScale - 1f) / 3f
+
+        override fun onTouchEvent(e: MotionEvent): Boolean {
+            when (e.actionMasked) {
+                MotionEvent.ACTION_DOWN -> { lastX = e.x; lastY = e.y }
+                MotionEvent.ACTION_POINTER_DOWN -> {
+                    if (e.pointerCount == 2) pinchDist = pointerDist(e)
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    if (e.pointerCount == 2) {
+                        val d = pointerDist(e)
+                        if (pinchDist > 0f && d > 0f) {
+                            val mx = (e.getX(0) + e.getX(1)) / 2f
+                            val my = (e.getY(0) + e.getY(1)) / 2f
+                            zoomTo(userScale * d / pinchDist, mx, my)
+                        }
+                        pinchDist = d
+                    } else if (e.pointerCount == 1 && pinchDist == 0f) {
+                        dx += e.x - lastX; dy += e.y - lastY
+                        lastX = e.x; lastY = e.y
+                        clampOffset(); invalidate()
+                    }
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> pinchDist = 0f
+                MotionEvent.ACTION_POINTER_UP -> {
+                    pinchDist = 0f
+                    if (e.pointerCount > 1) {
+                        val i = if (e.actionIndex == 0) 1 else 0
+                        lastX = e.getX(i); lastY = e.getY(i)
+                    }
+                }
+            }
+            return true
+        }
+
+        private fun pointerDist(e: MotionEvent): Float {
+            val x = e.getX(0) - e.getX(1); val y = e.getY(0) - e.getY(1)
+            return kotlin.math.sqrt(x * x + y * y)
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            super.onDraw(canvas)
+            canvas.drawColor(Color.parseColor("#14100B"))
+            if (side == 0f) return
+            canvas.save()
+            canvas.clipRect(sqX, sqY, sqX + side, sqY + side)
+            val m = Matrix().apply { setScale(scale(), scale()); postTranslate(dx, dy) }
+            canvas.drawBitmap(src, m, paint)
+            canvas.restore()
+            val border = Paint().apply {
+                style = Paint.Style.STROKE; strokeWidth = dp(2).toFloat()
+                color = Color.parseColor("#C99700")
+            }
+            canvas.drawRect(sqX, sqY, sqX + side, sqY + side, border)
+        }
+
+        /** Renders the framed square at 512×512 — the saved avatar. */
+        fun result(): Bitmap {
+            val out = Bitmap.createBitmap(512, 512, Bitmap.Config.ARGB_8888)
+            val c = Canvas(out)
+            c.drawColor(Color.parseColor("#E8DCC3"))
+            val k = 512f / side
+            c.translate((dx - sqX) * k, (dy - sqY) * k)
+            c.scale(scale() * k, scale() * k)
+            c.drawBitmap(src, 0f, 0f, paint)
+            return out
+        }
+    }
+
+    /**
+     * PHOTO ADJUST step (v1.0.11, owner request): after picking or
+     * shooting a profile photo, the user frames it in a square crop
+     * (drag + pinch/slider zoom) before it becomes his avatar. The
+     * saved avatar is the square crop itself, stored under filesDir.
+     */
+    private fun showProfileCropDialog(src: Bitmap) {
+        val crop = CropView(src)
+        val slider = SeekBar(this).apply {
+            max = 100; progress = 0
+            setPadding(dp(16), dp(6), dp(16), dp(6))
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(sb: SeekBar?, p: Int, fromUser: Boolean) {
+                    if (fromUser) crop.zoomTo(1f + 3f * p / 100f,
+                        crop.width / 2f, crop.height / 2f)
+                }
+                override fun onStartTrackingTouch(sb: SeekBar?) {}
+                override fun onStopTrackingTouch(sb: SeekBar?) {}
+            })
+        }
+        // Keep the slider in sync when the user pinches.
+        crop.setOnTouchListener { v, e ->
+            val handled = v.onTouchEvent(e)
+            slider.progress = (crop.zoomFraction() * 100).toInt()
+            handled
+        }
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(18), dp(10), dp(18), dp(4))
+            addView(tv(Lang.t("crop_hint"), 13f, false, Color.parseColor("#8A7B63")))
+            addView(crop, LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(300)))
+            addView(slider)
+        }
+        val dialog = AlertDialog.Builder(this)
+            .setTitle(Lang.t("crop_title"))
+            .setView(box)
+            .setPositiveButton(Lang.t("btn_save"), null)
+            .setNegativeButton(Lang.t("btn_cancel"), null)
+            .create()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                try {
+                    val dir = File(filesDir, "avatars").apply { mkdirs() }
+                    val outFile = File(dir, "avatar_${System.currentTimeMillis()}.jpg")
+                    FileOutputStream(outFile).use { fos ->
+                        crop.result().compress(Bitmap.CompressFormat.JPEG, 90, fos)
+                    }
+                    profileImageRef = "file:" + outFile.absolutePath
+                    profilePreview?.let { loadInto(it, profileImageRef) }
+                    profilePhotoStatus?.text = Lang.t("photo_ok")
+                } catch (e: Exception) { toast(Lang.t("generic_error")) }
+                dialog.dismiss()
+            }
+        }
+        dialog.show()
+    }
+
+    /** Photo picker for the EDIT-PROFILE dialog, prefilled with the
      *  current avatar; unlike the add-form rows, [profileImageRef] starts
-     *  as the CURRENT photo so saving without picking keeps it. */
+     *  as the CURRENT photo so saving without picking keeps it.
+     *  v1.0.11 layout: LARGE square preview centered at the top, then the
+     *  two source buttons stacked FULL-WIDTH and tall. */
     private fun profilePhotoRow(currentRef: String): View {
         profileImageRef = currentRef
         val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         box.addView(tv(Lang.t("change_photo"), 14f, true))
         profilePreview = ImageView(this).apply {
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(150))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(280)).apply {
+                gravity = Gravity.CENTER_HORIZONTAL
+                setMargins(0, dp(6), 0, dp(8))
+            }
             setBackgroundColor(Color.parseColor("#E8DCC3"))
             scaleType = ImageView.ScaleType.CENTER_CROP
         }
@@ -234,19 +474,27 @@ class MainActivity : AppCompatActivity() {
         box.addView(profilePreview)
         profilePhotoStatus = tv("", 13f)
         box.addView(profilePhotoStatus)
-        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        val cam = darkBtn(Lang.t("btn_camera"))
+        val cam = darkBtn(Lang.t("btn_camera")).apply {
+            minHeight = dp(56)
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+                .apply { setMargins(0, dp(4), 0, dp(6)) }
+        }
         cam.setOnClickListener {
             val dir = File(cacheDir, "camera").apply { mkdirs() }
             profileCameraFile = File(dir, "profile_${System.currentTimeMillis()}.jpg")
             val uri = FileProvider.getUriForFile(this, "$packageName.fileprovider", profileCameraFile!!)
             profileCameraLauncher.launch(uri)
         }
-        val files = darkBtn(Lang.t("btn_files"))
+        box.addView(cam)
+        val files = darkBtn(Lang.t("btn_files")).apply {
+            minHeight = dp(56)
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+                .apply { setMargins(0, dp(2), 0, dp(4)) }
+        }
         files.setOnClickListener { profileDocLauncher.launch(arrayOf("image/*")) }
-        row.addView(cam, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        row.addView(files, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        box.addView(row)
+        box.addView(files)
         return box
     }
 
@@ -2202,9 +2450,11 @@ class MainActivity : AppCompatActivity() {
     }
 
     /**
-     * Round avatar for a user: his profile photo when he set one,
-     * otherwise a gold initial-letter disc with his name's first letter.
-     * Used on my own profile card and on the PUBLIC trust profile.
+     * SQUARE avatar for a user (v1.0.11 — the owner wants square, NOT
+     * circular): his profile photo when he set one, otherwise a gold
+     * initial-letter square with his name's first letter. Used on the
+     * Account profile header, the PUBLIC trust profile and dialogs —
+     * the square rendering applies everywhere an avatar appears.
      */
     private fun avatarView(photoRef: String, name: String, sizeDp: Int): View {
         if (photoRef.isNotEmpty()) {
@@ -2213,7 +2463,7 @@ class MainActivity : AppCompatActivity() {
                 clipToOutline = true
                 outlineProvider = object : android.view.ViewOutlineProvider() {
                     override fun getOutline(view: View, outline: android.graphics.Outline) {
-                        outline.setOval(0, 0, view.width, view.height)
+                        outline.setRoundRect(0, 0, view.width, view.height, dp(10).toFloat())
                     }
                 }
             }
@@ -2225,7 +2475,8 @@ class MainActivity : AppCompatActivity() {
             gravity = Gravity.CENTER
             setPadding(0, 0, 0, 0)
             background = GradientDrawable().apply {
-                shape = GradientDrawable.OVAL
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = dp(10).toFloat()
                 setColor(Color.parseColor("#2A2118"))
                 setStroke(dp(1), Color.parseColor("#C99700"))
             }
@@ -2452,36 +2703,60 @@ class MainActivity : AppCompatActivity() {
                 ?.takeIf { it == "trader" || it == "buyer" }
         }
 
-        // PROFILE CARD (v1.0.10): avatar + name + email + role, with
-        // «تعديل الملف الشخصي» (photo / name / phone). The role is
-        // PERMANENT — chosen once at registration — so there is NO
-        // «تغيير الدور» button anywhere anymore (owner's decision).
-        // The account actions (sign out / update check / change
-        // password) live in the bottom stack, AFTER the orders.
+        // PROFILE CARD (v1.0.11 — owner's layout): the photo ALONE,
+        // CENTERED, SQUARE and LARGE; directly under it the NAME
+        // (registration/profile name), under that the EMAIL, under
+        // that the ROLE — all centered. Editing is a small PENCIL
+        // icon at the card's TOP CORNER (end side: left in Arabic,
+        // right in LTR) — there is NO big edit button anymore.
+        // The role is PERMANENT — chosen once at registration — so
+        // there is NO «تغيير الدور» button anywhere (owner's decision).
         val myRecord = Store.findUser(me)
+        val myName = myRecord?.optString("name")?.takeIf { it.isNotEmpty() }
+            ?: Store.sessionName ?: ""
         val profile = card()
-        val pHead = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+        val frame = FrameLayout(this).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
         }
-        pHead.addView(avatarView(myRecord?.optString("photo") ?: "", Store.sessionName ?: "", 64))
-        val pInfo = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-            setPadding(dp(12), 0, 0, 0)
+        val pCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val avatar = avatarView(myRecord?.optString("photo") ?: "", myName, 150)
+        avatar.layoutParams = LinearLayout.LayoutParams(dp(150), dp(150)).apply {
+            gravity = Gravity.CENTER_HORIZONTAL
+            setMargins(0, dp(4), 0, dp(6))
         }
-        pInfo.addView(tv(Store.sessionName ?: "", 18f, true))
-        pInfo.addView(tv(Lang.t("signed_as") + " " + me, 13f))
-        pInfo.addView(tv(when (Store.sessionRole) {
+        pCol.addView(avatar)
+        fun centeredTv(text: String, size: Float, bold: Boolean, color: Int): TextView =
+            tv(text, size, bold, color).apply {
+                gravity = Gravity.CENTER
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+            }
+        pCol.addView(centeredTv(myName, 20f, true, Color.parseColor("#1D1710")))
+        pCol.addView(centeredTv(me, 14f, false, Color.parseColor("#1D1710")))
+        pCol.addView(centeredTv(when (Store.sessionRole) {
             "trader" -> Lang.t("role_trader")
             "admin" -> Lang.t("role_admin")
             "buyer" -> Lang.t("role_buyer")
             else -> Lang.t("choose_role_title")
-        }, 13f))
-        pHead.addView(pInfo)
-        profile.addView(pHead)
-        val editProfileBtn = darkBtn(Lang.t("edit_profile"))
-        editProfileBtn.setOnClickListener { showEditProfileDialog() }
-        profile.addView(editProfileBtn)
+        }, 14f, true, Color.parseColor("#8A6800")))
+        frame.addView(pCol)
+        val pencil = Button(this).apply {
+            text = "✏️"; textSize = 15f
+            minWidth = 0; minimumWidth = 0
+            setPadding(dp(9), dp(5), dp(9), dp(5))
+            contentDescription = Lang.t("edit_profile")
+            background = GradientDrawable().apply {
+                setColor(Color.WHITE); cornerRadius = dp(8).toFloat()
+                setStroke(dp(1), Color.parseColor("#C99700"))
+            }
+            layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+                .apply { gravity = Gravity.TOP or Gravity.END }
+            setOnClickListener { showEditProfileDialog() }
+        }
+        frame.addView(pencil)
+        profile.addView(frame)
         col.addView(profile)
 
         // OWNER ONLY: collected-commission totals are visible exclusively to
@@ -2501,39 +2776,122 @@ class MainActivity : AppCompatActivity() {
             col.addView(adminPanel())
         }
 
-        col.addView(tv(Lang.t("my_orders"), 17f, true, Color.parseColor("#E8B923")))
-        val myOrders = Store.all("orders").filter { it.optString("buyerEmail") == me }
-        if (myOrders.isEmpty()) col.addView(tv(Lang.t("no_orders"), 13f, false, Color.WHITE))
-        myOrders.reversed().forEach { col.addView(orderCard(it, mine = true)) }
-
-        col.addView(tv(Lang.t("incoming_orders"), 17f, true, Color.parseColor("#E8B923")))
-        // HELD orders are completely invisible to the seller — only RELEASED ones appear.
-        val incoming = Store.all("orders").filter {
-            it.optString("sellerEmail") == me && it.optString("status") == "RELEASED"
-        }
-        if (incoming.isEmpty()) col.addView(tv(Lang.t("no_orders"), 13f, false, Color.WHITE))
-        incoming.reversed().forEach { col.addView(orderCard(it, mine = false)) }
-
-        // BOTTOM ACTION STACK (v1.0.10 — owner's exact order):
-        // 1) «تسجيل الخروج»  2) «التحقق من التحديثات»
-        // 3) «🔑 تغيير كلمة السر» — a DIALOG button only. The
-        // change-password form NEVER sits open in this tab; its single
-        // rendering path is showChangePasswordDialog().
+        // ACTION ICONS ROW (v1.0.11 — owner's exact order; each action
+        // is its OWN icon+label button):
+        // 1) 🔑 «تغيير كلمة السر» — opens showChangePasswordDialog();
+        //    the form NEVER sits open in this tab.
+        // 2) 🔄 «التحقق من التحديثات» — manual update check (v1.0.9):
+        //    always reports visibly, no silent path.
+        // 3) 🚪 «تسجيل الخروج» — LAST.
         val actions = card()
-        val out = darkBtn(Lang.t("btn_signout"))
-        out.setOnClickListener { Store.signOut(); showTab("account") }
-        actions.addView(out)
-        // Manual update check (v1.0.9): always reports visibly — dialog,
-        // «أنت على أحدث نسخة» or a failure toast. No silent path.
-        val updBtn = darkBtn(Lang.t("update_check_btn"))
-        updBtn.setOnClickListener { manualUpdateCheck(updBtn) }
-        actions.addView(updBtn)
-        if (Store.sessionRole != "admin") {
-            val pwBtn = darkBtn("🔑 " + Lang.t("change_pw_user"))
-            pwBtn.setOnClickListener { showChangePasswordDialog() }
-            actions.addView(pwBtn)
+        val actRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        fun actBtn(icon: String, label: String): Button = Button(this).apply {
+            text = icon + "\n" + label; textSize = 13f
+            setTextColor(Color.parseColor("#F5D67B"))
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#2A2118")); cornerRadius = dp(10).toFloat()
+            }
+            setPadding(dp(6), dp(10), dp(6), dp(10))
+            layoutParams = LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                .apply { setMargins(dp(3), dp(2), dp(3), dp(2)) }
         }
+        if (Store.sessionRole != "admin") {
+            val pwBtn = actBtn("🔑", Lang.t("change_pw_user"))
+            pwBtn.setOnClickListener { showChangePasswordDialog() }
+            actRow.addView(pwBtn)
+        }
+        val updBtn = actBtn("🔄", Lang.t("update_check_btn"))
+        updBtn.setOnClickListener { manualUpdateCheck(updBtn) }
+        actRow.addView(updBtn)
+        val outBtn = actBtn("🚪", Lang.t("btn_signout"))
+        outBtn.setOnClickListener { Store.signOut(); showTab("account") }
+        actRow.addView(outBtn)
+        actions.addView(actRow)
         col.addView(actions)
+
+        // ORDER STATS at the very BOTTOM of the tab (v1.0.11): the two
+        // always-open order lists are gone — notifications already
+        // alert the user; here he gets counts at a glance per period,
+        // and tapping a row opens the full list (ordersListView).
+        col.addView(ordersStatsBlock(me))
+        return scrollOf(col)
+    }
+
+    /** Selected stats period (days) for the Account-tab order counts. */
+    private var statsPeriodDays = 30
+
+    /**
+     * COMPACT ORDER STATS (v1.0.11, owner request): period chips
+     * «الأسبوع | الشهر | السنة» (default الشهر) and two small tappable
+     * rows — «مشترياتي: N» (orders where I am the buyer) and «طلبات
+     * واردة (بائع): N» (RELEASED orders where I am the seller, the
+     * same set the old inline list showed) — N counting only orders
+     * inside the selected period. Tapping a row opens the FULL list.
+     */
+    private fun ordersStatsBlock(me: String): View {
+        val box = card()
+        val chips = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        for ((days, key) in listOf(
+            7 to "stats_week", 30 to "stats_month", 365 to "stats_year")) {
+            val selected = days == statsPeriodDays
+            chips.addView(Button(this).apply {
+                text = Lang.t(key); textSize = 14f
+                setTextColor(if (selected) Color.WHITE else Color.parseColor("#F5D67B"))
+                background = GradientDrawable().apply {
+                    setColor(Color.parseColor(if (selected) "#C99700" else "#2A2118"))
+                    cornerRadius = dp(10).toFloat()
+                }
+                setPadding(dp(8), dp(8), dp(8), dp(8))
+                layoutParams = LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                    .apply { setMargins(dp(3), dp(2), dp(3), dp(6)) }
+                setOnClickListener { statsPeriodDays = days; showTab("account") }
+            })
+        }
+        box.addView(chips)
+        val cutoff = System.currentTimeMillis() - statsPeriodDays.toLong() * 86_400_000L
+        val purchases = Store.all("orders").count {
+            it.optString("buyerEmail") == me && it.optLong("ts") >= cutoff
+        }
+        val incoming = Store.all("orders").count {
+            it.optString("sellerEmail") == me && it.optString("status") == "RELEASED" &&
+                it.optLong("ts") >= cutoff
+        }
+        val pRow = darkBtn(String.format(Lang.t("stats_purchases"), purchases)).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+                .apply { setMargins(0, dp(4), 0, dp(4)) }
+        }
+        pRow.setOnClickListener { showRaw(ordersListView(mine = true)) }
+        box.addView(pRow)
+        val iRow = darkBtn(String.format(Lang.t("stats_incoming"), incoming)).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+                .apply { setMargins(0, dp(4), 0, dp(4)) }
+        }
+        iRow.setOnClickListener { showRaw(ordersListView(mine = false)) }
+        box.addView(iRow)
+        return box
+    }
+
+    /**
+     * FULL orders list for one side, opened from the compact stats
+     * rows — exactly the sets the Account tab used to render inline:
+     * my orders in every status; incoming only RELEASED (held orders
+     * stay completely invisible to the seller).
+     */
+    private fun ordersListView(mine: Boolean): View {
+        val me = Store.sessionEmail ?: return column()
+        val col = column()
+        col.addView(tv(Lang.t(if (mine) "my_orders" else "incoming_orders"),
+            18f, true, Color.parseColor("#E8B923")))
+        val orders = Store.all("orders").filter {
+            if (mine) it.optString("buyerEmail") == me
+            else it.optString("sellerEmail") == me && it.optString("status") == "RELEASED"
+        }
+        if (orders.isEmpty()) col.addView(tv(Lang.t("no_orders"), 13f, false, Color.WHITE))
+        orders.reversed().forEach { col.addView(orderCard(it, mine)) }
         return scrollOf(col)
     }
 
