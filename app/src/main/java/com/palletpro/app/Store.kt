@@ -65,7 +65,7 @@ object Store {
     @Volatile
     private var initialized = false
 
-    private val collections = listOf("users", "listings", "orders", "requests", "offers", "notifications")
+    private val collections = listOf("users", "listings", "orders", "requests", "offers", "notifications", "payment_methods")
 
     fun init(ctx: Context) {
         if (initialized) return
@@ -74,7 +74,15 @@ object Store {
         // Keystore key (see SecureStore). Legacy plaintext is migrated once.
         SecureStore.init()
         if (SecureStore.enabled) migratePlaintext()
-        if (!prefs.getBoolean("seeded", false)) seed()
+        // Seed the single admin (owner) password — only its SHA-256 hash is
+        // stored (encrypted). Initial password: Hamdan@2026 (admin can change it).
+        if (getSecret("admin_pw_hash") == null) {
+            putSecret("admin_pw_hash", sha256Hex("Hamdan@2026"))
+        }
+        if (!prefs.getBoolean("seeded_v2", false)) {
+            if (all("listings").isEmpty()) seed()
+            else prefs.edit().putBoolean("seeded_v2", true).apply()
+        }
         initialized = true
     }
 
@@ -140,6 +148,47 @@ object Store {
     fun find(key: String, id: String): JSONObject? =
         all(key).firstOrNull { it.optString("id") == id }
 
+    fun remove(key: String, id: String) {
+        val arr = getArr(key)
+        val out = JSONArray()
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            if (o.optString("id") != id) out.put(o)
+        }
+        putArr(key, out)
+    }
+
+    // ---------- admin (owner) ----------
+    /** SHA-256 hash of the admin password, kept in the encrypted store. */
+    var adminPwHash: String?
+        get() = getSecret("admin_pw_hash")
+        set(v) { putSecret("admin_pw_hash", v) }
+
+    fun checkAdminPassword(pw: String): Boolean {
+        val h = adminPwHash ?: return false
+        return h == sha256Hex(pw)
+    }
+
+    // ---------- user accounts (password + OTP) ----------
+    fun findUser(email: String): JSONObject? =
+        all("users").firstOrNull { it.optString("email") == email }
+
+    fun createAccount(name: String, email: String, phone: String, role: String, pwHash: String) {
+        add("users", JSONObject()
+            .put("name", name).put("email", email).put("phone", phone)
+            .put("role", role).put("pwHash", pwHash))
+    }
+
+    fun setUserPassword(email: String, pwHash: String) {
+        val u = findUser(email) ?: return
+        update("users", u.optString("id")) { it.put("pwHash", pwHash) }
+    }
+
+    /** In-progress sign-up / password-reset flow (code, expiry, attempts) — encrypted. */
+    var pendingJson: String?
+        get() = getSecret("pending_flow")
+        set(v) { putSecret("pending_flow", v) }
+
     // ---------- session (also encrypted at rest) ----------
     var sessionEmail: String?
         get() = getSecret("session_email")
@@ -171,8 +220,11 @@ object Store {
     }
 
     fun notificationsFor(email: String?): List<JSONObject> =
-        all("notifications").filter { it.optString("target") == "ALL" || it.optString("target") == email }
-            .sortedByDescending { it.optLong("ts") }
+        all("notifications").filter {
+            val tg = it.optString("target")
+            // "ADMIN"-targeted notifications are visible only to admin sessions.
+            tg == "ALL" || tg == email || (tg == "ADMIN" && sessionRole == "admin")
+        }.sortedByDescending { it.optLong("ts") }
 
     fun unreadCount(email: String?): Int {
         val read = prefs.getStringSet("read_$email", emptySet()) ?: emptySet()
@@ -199,12 +251,16 @@ object Store {
             if (mode == "tiers") o.put("tiers", tiersToJson(tiers))
             add("listings", o)
         }
-        listing("EPAL Euro pallets — new, 1200×800", "type_new", 18.0, 2000, "Lyon", "drawable:pallet2")
-        listing("EPAL pallets — used 1st choice, wholesale tiers", "type_used1", 12.5, 5000, "Lille", "drawable:pallet1",
-            mode = "tiers", tiers = listOf(Tier(1, 14.0), Tier(100, 12.5), Tier(500, 10.5)))
-        listing("EPAL pallets — reconditioned, bulk stock", "type_recond", 11.0, 3500, "Marseille", "drawable:pallet3")
+        // 7 seeded listings — user's own photos, real France market prices.
+        listing("EPAL Euro pallets — NEW 1200×800", "type_new", 18.0, 2000, "Lyon", "drawable:pallet2")
+        listing("EPAL pallets — used 1st choice", "type_used1", 12.5, 3200, "Lille", "drawable:pallet1")
+        listing("EPAL pallets — used 2nd choice", "type_used2", 7.5, 4500, "Marseille", "drawable:pallet3")
+        listing("EPAL pallets — reconditioned, sorted stock", "type_recond", 11.0, 2600, "Bordeaux", "drawable:pallet3")
         listing("One-way light pallets 1200×800", "type_oneway", 6.5, 8000, "Nantes", "drawable:pallet4")
-        prefs.edit().putBoolean("seeded", true).apply()
+        listing("Half pallets 800×600 — display ready", "type_other", 14.0, 1500, "Paris", "drawable:pallet2")
+        listing("EPAL used 1st choice — WHOLESALE by quantity", "type_used1", 10.5, 6000, "Strasbourg", "drawable:pallet1",
+            mode = "tiers", tiers = listOf(Tier(1, 14.0), Tier(100, 12.0), Tier(500, 10.5)))
+        prefs.edit().putBoolean("seeded_v2", true).apply()
     }
 }
 

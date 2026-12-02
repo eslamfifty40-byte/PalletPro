@@ -719,6 +719,176 @@ class MainActivity : AppCompatActivity() {
         return scrollOf(col)
     }
 
+    // ---------------- accounts: sign-up + email OTP + reset ----------------
+    private fun pendingObj(): JSONObject? = try {
+        Store.pendingJson?.let { JSONObject(it) }
+    } catch (e: Exception) { null }
+
+    /** Validates the entered code against the pending flow (expiry + 5 attempts). */
+    private fun checkPendingCode(entered: String): Boolean {
+        val p = pendingObj() ?: return false
+        if (System.currentTimeMillis() > p.optLong("expiresAt")) {
+            Store.pendingJson = null; return false
+        }
+        val attempts = p.optInt("attempts")
+        if (attempts >= 5) {
+            Store.pendingJson = null; return false
+        }
+        if (entered != p.optString("code")) {
+            p.put("attempts", attempts + 1)
+            Store.pendingJson = p.toString()
+            return false
+        }
+        return true
+    }
+
+    private fun testModeNotice(c: LinearLayout, p: JSONObject) {
+        if (!Mailer.isConfigured()) {
+            // TEST MODE (no sending Gmail configured): the code is shown only
+            // here, inside this same sign-up/reset flow — never elsewhere.
+            c.addView(tv(
+                Lang.t("test_mode_msg") + "\n" + p.optString("code"),
+                17f, true, Color.parseColor("#C0392B")))
+        }
+    }
+
+    private fun signupCard(): View {
+        val c = card()
+        c.addView(tv(Lang.t("signup_title"), 17f, true))
+        val roleGroup = RadioGroup(this).apply { orientation = RadioGroup.HORIZONTAL }
+        val rbT = RadioButton(this).apply { text = Lang.t("role_trader"); id = View.generateViewId() }
+        val rbB = RadioButton(this).apply { text = Lang.t("role_buyer"); id = View.generateViewId() }
+        roleGroup.addView(rbT); roleGroup.addView(rbB); roleGroup.check(rbB.id)
+        c.addView(roleGroup)
+        val nameIn = input(Lang.t("field_name")); c.addView(nameIn)
+        val mailIn = input(Lang.t("field_gmail")); c.addView(mailIn)
+        val phoneIn = input(Lang.t("field_phone")); c.addView(phoneIn)
+        val pwIn = input(Lang.t("field_password")).apply {
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or
+                android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+        }
+        c.addView(pwIn)
+        val btn = goldBtn(Lang.t("btn_signup"))
+        btn.setOnClickListener {
+            val email = mailIn.text.toString().trim().lowercase()
+            val name = nameIn.text.toString().trim()
+            val pw = pwIn.text.toString()
+            if (!email.contains("@") || !email.contains(".") || name.isEmpty() || pw.length < 6) {
+                toast(Lang.t("invalid_gmail")); return@setOnClickListener
+            }
+            if (Store.findUser(email) != null) {
+                toast(Lang.t("email_taken")); return@setOnClickListener
+            }
+            val code = (100000..999999).random().toString()
+            Store.pendingJson = JSONObject()
+                .put("kind", "signup").put("name", name).put("email", email)
+                .put("phone", phoneIn.text.toString().trim())
+                .put("role", if (roleGroup.checkedRadioButtonId == rbT.id) "trader" else "buyer")
+                .put("pwHash", sha256Hex(pw)).put("code", code)
+                .put("expiresAt", System.currentTimeMillis() + 10 * 60 * 1000L)
+                .put("attempts", 0).toString()
+            Mailer.sendCode(email, code)
+            showRaw(verifyView())
+        }
+        c.addView(btn)
+        return c
+    }
+
+    private fun verifyView(): View {
+        val col = column()
+        val back = darkBtn("← " + Lang.t("tab_account")); back.setOnClickListener { showTab("account") }
+        col.addView(back)
+        val c = card()
+        val p = pendingObj()
+        c.addView(tv(Lang.t("verify_title"), 18f, true))
+        c.addView(tv(Lang.t("verify_msg"), 13f))
+        if (p == null) { col.addView(c); return scrollOf(col) }
+        testModeNotice(c, p)
+        val codeIn = input(Lang.t("field_code"), numeric = true); c.addView(codeIn)
+        val btn = goldBtn(Lang.t("btn_verify"))
+        btn.setOnClickListener {
+            if (!checkPendingCode(codeIn.text.toString().trim())) {
+                toast(Lang.t("code_wrong")); return@setOnClickListener
+            }
+            Store.createAccount(
+                p.optString("name"), p.optString("email"), p.optString("phone"),
+                p.optString("role"), p.optString("pwHash"))
+            Store.sessionEmail = p.optString("email")
+            Store.sessionName = p.optString("name")
+            Store.sessionRole = p.optString("role")
+            Store.pendingJson = null
+            toast(Lang.t("welcome"))
+            showTab("account")
+        }
+        c.addView(btn)
+        col.addView(c)
+        return scrollOf(col)
+    }
+
+    private fun forgotView(): View {
+        val col = column()
+        val back = darkBtn("← " + Lang.t("tab_account")); back.setOnClickListener { showTab("account") }
+        col.addView(back)
+        val c = card()
+        c.addView(tv(Lang.t("reset_title"), 18f, true))
+        val mailIn = input(Lang.t("field_gmail")); c.addView(mailIn)
+        val btn = goldBtn(Lang.t("btn_send_code"))
+        btn.setOnClickListener {
+            val email = mailIn.text.toString().trim().lowercase()
+            if (Store.findUser(email) == null) {
+                toast(Lang.t("account_not_found")); return@setOnClickListener
+            }
+            val code = (100000..999999).random().toString()
+            Store.pendingJson = JSONObject()
+                .put("kind", "reset").put("email", email).put("code", code)
+                .put("expiresAt", System.currentTimeMillis() + 10 * 60 * 1000L)
+                .put("attempts", 0).toString()
+            Mailer.sendCode(email, code)
+            showRaw(resetView())
+        }
+        c.addView(btn)
+        col.addView(c)
+        return scrollOf(col)
+    }
+
+    private fun resetView(): View {
+        val col = column()
+        val back = darkBtn("← " + Lang.t("tab_account")); back.setOnClickListener { showTab("account") }
+        col.addView(back)
+        val c = card()
+        val p = pendingObj()
+        c.addView(tv(Lang.t("reset_title"), 18f, true))
+        c.addView(tv(Lang.t("verify_msg"), 13f))
+        if (p == null) { col.addView(c); return scrollOf(col) }
+        testModeNotice(c, p)
+        val codeIn = input(Lang.t("field_code"), numeric = true); c.addView(codeIn)
+        val newPwIn = input(Lang.t("field_new_pw")).apply {
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or
+                android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+        }
+        c.addView(newPwIn)
+        val btn = goldBtn(Lang.t("btn_reset"))
+        btn.setOnClickListener {
+            val np = newPwIn.text.toString()
+            if (np.length < 6) return@setOnClickListener
+            if (!checkPendingCode(codeIn.text.toString().trim())) {
+                toast(Lang.t("code_wrong")); return@setOnClickListener
+            }
+            val email = p.optString("email")
+            Store.setUserPassword(email, sha256Hex(np))
+            val user = Store.findUser(email)
+            Store.sessionEmail = email
+            Store.sessionName = user?.optString("name") ?: ""
+            Store.sessionRole = user?.optString("role") ?: "buyer"
+            Store.pendingJson = null
+            toast(Lang.t("pw_updated"))
+            showTab("account")
+        }
+        c.addView(btn)
+        col.addView(c)
+        return scrollOf(col)
+    }
+
     // ---------------- account: Gmail sign-in + orders ----------------
     private fun accountView(): View {
         val col = column()
@@ -738,46 +908,114 @@ class MainActivity : AppCompatActivity() {
                 scaleType = ImageView.ScaleType.FIT_CENTER
             }
             c.addView(logoIv)
-            c.addView(tv(Lang.t("signin_title"), 19f, true))
-            c.addView(tv(Lang.t("signin_sub"), 13f))
+            // Centered column under the logo: heading, then subtitle — both centered.
+            c.addView(tv(Lang.t("signin_title"), 19f, true).apply { gravity = Gravity.CENTER })
+            c.addView(tv(Lang.t("signin_sub"), 13f).apply { gravity = Gravity.CENTER })
             c.addView(tv(Lang.t("role"), 14f, true))
-            val roleGroup = RadioGroup(this).apply { orientation = RadioGroup.HORIZONTAL }
+            val roleGroup = RadioGroup(this).apply { orientation = RadioGroup.VERTICAL }
             val rbTrader = RadioButton(this).apply { text = Lang.t("role_trader"); id = View.generateViewId() }
             val rbBuyer = RadioButton(this).apply { text = Lang.t("role_buyer"); id = View.generateViewId() }
-            roleGroup.addView(rbTrader); roleGroup.addView(rbBuyer); roleGroup.check(rbBuyer.id)
+            val rbAdmin = RadioButton(this).apply { text = Lang.t("role_admin"); id = View.generateViewId() }
+            roleGroup.addView(rbTrader); roleGroup.addView(rbBuyer); roleGroup.addView(rbAdmin)
+            roleGroup.check(rbBuyer.id)
             c.addView(roleGroup)
-            val nameIn = input(Lang.t("field_name")); c.addView(nameIn)
             val mailIn = input(Lang.t("field_gmail")); c.addView(mailIn)
+            // Account password — for the Admin role this is the admin password.
+            val pwIn = input(Lang.t("field_password")).apply {
+                inputType = android.text.InputType.TYPE_CLASS_TEXT or
+                    android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+            }
+            c.addView(pwIn)
             val btn = goldBtn("G — " + Lang.t("btn_gmail"))
             btn.setOnClickListener {
                 val email = mailIn.text.toString().trim().lowercase()
-                val name = nameIn.text.toString().trim()
-                if (!email.contains("@") || !email.contains(".") || name.isEmpty()) {
+                val pw = pwIn.text.toString()
+                if (!email.contains("@") || !email.contains(".")) {
                     toast(Lang.t("invalid_gmail")); return@setOnClickListener
                 }
-                val role = if (roleGroup.checkedRadioButtonId == rbTrader.id) "trader" else "buyer"
-                Store.sessionEmail = email; Store.sessionName = name; Store.sessionRole = role
-                Store.registerUser(name, email, role)
+                val chosen = when (roleGroup.checkedRadioButtonId) {
+                    rbTrader.id -> "trader"
+                    rbAdmin.id -> "admin"
+                    else -> "buyer"
+                }
+                if (chosen == "admin") {
+                    if (!Store.checkAdminPassword(pw)) {
+                        toast(Lang.t("invalid_admin_pw")); return@setOnClickListener
+                    }
+                    Store.sessionEmail = email
+                    Store.sessionName = "Ahmed Hamdan"
+                    Store.sessionRole = "admin"
+                } else {
+                    val user = Store.findUser(email)
+                    if (user == null) {
+                        toast(Lang.t("account_not_found")); return@setOnClickListener
+                    }
+                    val stored = user.optString("pwHash")
+                    if (stored.isNotEmpty() && stored != sha256Hex(pw)) {
+                        toast(Lang.t("invalid_password")); return@setOnClickListener
+                    }
+                    // Legacy account without a password yet: claim it with this one.
+                    if (stored.isEmpty()) Store.setUserPassword(email, sha256Hex(pw))
+                    Store.sessionEmail = email
+                    Store.sessionName = user.optString("name")
+                    Store.sessionRole = user.optString("role", chosen)
+                }
                 toast(Lang.t("welcome"))
                 showTab("account")
             }
             c.addView(btn)
+            val forgot = darkBtn(Lang.t("forgot_pw"))
+            forgot.setOnClickListener { showRaw(forgotView()) }
+            c.addView(forgot)
             col.addView(c)
+            col.addView(signupCard())
             return scrollOf(col)
         }
 
         val profile = card()
         profile.addView(tv(Store.sessionName ?: "", 18f, true))
         profile.addView(tv(Lang.t("signed_as") + " " + me, 13f))
-        profile.addView(tv(if (Store.sessionRole == "trader") Lang.t("role_trader") else Lang.t("role_buyer"), 13f))
+        profile.addView(tv(when (Store.sessionRole) {
+            "trader" -> Lang.t("role_trader")
+            "admin" -> Lang.t("role_admin")
+            else -> Lang.t("role_buyer")
+        }, 13f))
         val out = darkBtn(Lang.t("btn_signout"))
         out.setOnClickListener { Store.signOut(); showTab("account") }
         profile.addView(out)
         col.addView(profile)
 
+        // Change password (buyer/trader accounts; admin has his own in the panel).
+        if (Store.sessionRole != "admin") {
+            val pwc = card()
+            pwc.addView(tv(Lang.t("change_pw"), 15f, true))
+            val oldIn = input(Lang.t("field_old_pw")).apply {
+                inputType = android.text.InputType.TYPE_CLASS_TEXT or
+                    android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+            }
+            val newIn = input(Lang.t("field_new_pw")).apply {
+                inputType = android.text.InputType.TYPE_CLASS_TEXT or
+                    android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+            }
+            pwc.addView(oldIn); pwc.addView(newIn)
+            val b = goldBtn(Lang.t("change_pw"))
+            b.setOnClickListener {
+                val stored = Store.findUser(me)?.optString("pwHash") ?: ""
+                if (stored.isNotEmpty() && stored != sha256Hex(oldIn.text.toString())) {
+                    toast(Lang.t("invalid_password")); return@setOnClickListener
+                }
+                if (newIn.text.toString().length < 6) return@setOnClickListener
+                Store.setUserPassword(me, sha256Hex(newIn.text.toString()))
+                toast(Lang.t("pw_updated"))
+                showTab("account")
+            }
+            pwc.addView(b)
+            col.addView(pwc)
+        }
+
         // OWNER ONLY: collected-commission totals are visible exclusively to
         // the owner account (Ahmed Hamdan) — hidden from traders and buyers.
-        if (me == ApiConfig.OWNER_EMAIL) {
+        if (me == ApiConfig.OWNER_EMAIL || Store.sessionRole == "admin") {
             val releasedOrders = Store.all("orders").filter { it.optString("status") == "RELEASED" }
             val collected = releasedOrders.sumOf { it.optDouble("commission") }
             val ownerCard = card()
@@ -785,6 +1023,11 @@ class MainActivity : AppCompatActivity() {
             ownerCard.addView(tv(Lang.t("owner_collected") + " " + money(collected), 15f, true))
             ownerCard.addView(tv(Lang.t("owner_deals") + " " + releasedOrders.size, 13f))
             col.addView(ownerCard)
+        }
+
+        // ADMIN (owner): payment methods, password change, all-orders dashboard.
+        if (Store.sessionRole == "admin") {
+            col.addView(adminPanel())
         }
 
         col.addView(tv(Lang.t("my_orders"), 17f, true, Color.parseColor("#E8B923")))
@@ -810,28 +1053,43 @@ class MainActivity : AppCompatActivity() {
         // receives, and the buyer sees them only on his own payment step.
         c.addView(tv(
             o.optInt("qty").toString() + " × " + money(o.optDouble("unitPrice")) + " = " + money(o.optDouble("total")), 13f))
-        val held = o.optString("status") == "HELD"
-        if (held) {
-            c.addView(tv(Lang.t("status_held"), 13f, true, Color.parseColor("#C0392B")))
+        val status = o.optString("status")
+        if (status == "HELD" || status == "AWAITING") {
+            c.addView(tv(
+                if (status == "HELD") Lang.t("status_held") else Lang.t("status_awaiting"),
+                13f, true, Color.parseColor("#C0392B")))
             c.addView(tv(Lang.t("contact_locked"), 12f))
-            if (mine) {
+            if (mine && status == "HELD") {
                 // The ONLY place a commission amount is ever shown: the
-                // buyer's own payment step for his own order.
+                // buyer's own payment step for his own order — together with
+                // the admin's active payment methods. The buyer transfers
+                // externally and taps "I sent the transfer"; that alone does
+                // NOT release anything — only the admin confirming receipt
+                // releases the order to the seller (see adminPanel).
                 c.addView(tv(
                     Lang.t("commission") + " " + money(o.optDouble("commission")) + "\n" + Lang.t("commission_rule"),
                     13f, true, Color.parseColor("#8A6800")))
                 c.addView(tv(Lang.t("held_msg"), 12f))
-                val pay = goldBtn(Lang.t("pay_commission"))
-                pay.setOnClickListener {
-                    Store.update("orders", o.optString("id")) { it.put("status", "RELEASED") }
-                    // Trader notifications never mention commission or its amount.
-                    Store.notify(o.optString("sellerEmail"),
-                        Lang.t("n_order_released") + " " + o.optString("title"))
-                    pushSystemNotification("PALLET PRO", Lang.t("released_msg") + ": " + o.optString("title"))
-                    toast(Lang.t("released_msg"))
+                c.addView(tv(Lang.t("payment_methods"), 14f, true))
+                val methods = Store.all("payment_methods").filter { it.optBoolean("active", true) }
+                if (methods.isEmpty()) {
+                    c.addView(tv(Lang.t("no_payment_methods"), 12f))
+                }
+                for (m in methods) {
+                    c.addView(tv(
+                        "• " + m.optString("name") + "\n" + m.optString("details") + "\n" + m.optString("instructions"),
+                        12f))
+                }
+                val sent = goldBtn(Lang.t("btn_sent"))
+                sent.setOnClickListener {
+                    Store.update("orders", o.optString("id")) { it.put("status", "AWAITING") }
+                    Store.notify("ADMIN", Lang.t("n_admin_payment") + " " + o.optString("title"))
+                    toast(Lang.t("sent_msg"))
                     showTab("account")
                 }
-                c.addView(pay)
+                c.addView(sent)
+            } else if (mine) {
+                c.addView(tv(Lang.t("status_awaiting"), 12f))
             }
         } else {
             c.addView(tv(Lang.t("status_released"), 13f, true, Color.parseColor("#1E8449")))
@@ -840,6 +1098,133 @@ class MainActivity : AppCompatActivity() {
             } else {
                 c.addView(tv(Lang.t("contact_buyer") + " " + o.optString("buyerName") + " (" + o.optString("buyerEmail") + ")", 13f, true))
             }
+        }
+        return c
+    }
+
+    // ---------------- admin (owner) panel ----------------
+    private var adminFilter = "ALL"
+
+    private fun adminPanel(): View {
+        val col = column()
+        col.addView(tv(Lang.t("admin_panel"), 19f, true, Color.parseColor("#E8B923")))
+
+        // --- payment methods CRUD (stored encrypted; buyer sees active ones) ---
+        val pm = card()
+        pm.addView(tv(Lang.t("payment_methods"), 16f, true))
+        for (m in Store.all("payment_methods")) {
+            val active = m.optBoolean("active", true)
+            pm.addView(tv(
+                m.optString("name") + " — " + if (active) Lang.t("pm_active") else Lang.t("pm_inactive"),
+                14f, true))
+            pm.addView(tv(m.optString("details") + "\n" + m.optString("instructions"), 12f))
+            val btns = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            val tog = darkBtn(if (active) Lang.t("pm_deactivate") else Lang.t("pm_activate"))
+            tog.setOnClickListener {
+                Store.update("payment_methods", m.optString("id")) { it.put("active", !active) }
+                showTab("account")
+            }
+            val del = darkBtn(Lang.t("pm_delete"))
+            del.setOnClickListener {
+                Store.remove("payment_methods", m.optString("id"))
+                showTab("account")
+            }
+            btns.addView(tog); btns.addView(del)
+            pm.addView(btns)
+        }
+        val pmName = input(Lang.t("pm_name")); pm.addView(pmName)
+        val pmDetails = input(Lang.t("pm_details")); pm.addView(pmDetails)
+        val pmInstr = input(Lang.t("pm_instructions")); pm.addView(pmInstr)
+        val pmAdd = goldBtn(Lang.t("pm_add"))
+        pmAdd.setOnClickListener {
+            if (pmName.text.toString().trim().isEmpty()) return@setOnClickListener
+            Store.add("payment_methods", JSONObject()
+                .put("name", pmName.text.toString().trim())
+                .put("details", pmDetails.text.toString().trim())
+                .put("instructions", pmInstr.text.toString().trim())
+                .put("active", true))
+            showTab("account")
+        }
+        pm.addView(pmAdd)
+        col.addView(pm)
+
+        // --- change admin password (stored only as SHA-256 hash) ---
+        val pw = card()
+        pw.addView(tv(Lang.t("change_pw"), 16f, true))
+        val oldIn = input(Lang.t("field_old_pw")).apply {
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or
+                android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+        }
+        val newIn = input(Lang.t("field_new_pw")).apply {
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or
+                android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+        }
+        pw.addView(oldIn); pw.addView(newIn)
+        val pwBtn = goldBtn(Lang.t("change_pw"))
+        pwBtn.setOnClickListener {
+            if (!Store.checkAdminPassword(oldIn.text.toString())) {
+                toast(Lang.t("invalid_admin_pw")); return@setOnClickListener
+            }
+            val np = newIn.text.toString()
+            if (np.length < 6) return@setOnClickListener
+            Store.adminPwHash = sha256Hex(np)
+            toast(Lang.t("pw_changed"))
+            showTab("account")
+        }
+        pw.addView(pwBtn)
+        col.addView(pw)
+
+        // --- all orders: filter + confirm-release (commission visible ONLY here) ---
+        col.addView(tv(Lang.t("all_orders"), 17f, true, Color.parseColor("#E8B923")))
+        val filters = listOf(
+            "ALL" to "filter_all", "HELD" to "status_held",
+            "AWAITING" to "status_awaiting", "RELEASED" to "status_released"
+        )
+        val frow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        for ((code, key) in filters) {
+            val b = darkBtn(Lang.t(key))
+            if (adminFilter == code) b.setTextColor(Color.WHITE)
+            b.setOnClickListener { adminFilter = code; showTab("account") }
+            frow.addView(b)
+        }
+        col.addView(frow)
+        val orders = Store.all("orders").filter {
+            adminFilter == "ALL" || it.optString("status") == adminFilter
+        }
+        if (orders.isEmpty()) col.addView(tv(Lang.t("no_orders"), 13f, false, Color.WHITE))
+        orders.reversed().forEach { col.addView(adminOrderCard(it)) }
+        return col
+    }
+
+    private fun adminOrderCard(o: JSONObject): View {
+        val c = card()
+        c.addView(tv(o.optString("title"), 15f, true))
+        c.addView(tv(Lang.t("buyer") + ": " + o.optString("buyerName") + " (" + o.optString("buyerEmail") + ")", 12f))
+        c.addView(tv(Lang.t("seller") + ": " + o.optString("sellerName") + " (" + o.optString("sellerEmail") + ")", 12f))
+        // Commission amount is visible ONLY in this admin dashboard.
+        c.addView(tv(
+            o.optInt("qty").toString() + " × " + money(o.optDouble("unitPrice")) + " = " + money(o.optDouble("total")) +
+                "\n" + Lang.t("commission") + " " + money(o.optDouble("commission")), 13f))
+        when (o.optString("status")) {
+            "HELD" -> c.addView(tv(Lang.t("status_held"), 13f, true, Color.parseColor("#C0392B")))
+            "AWAITING" -> {
+                c.addView(tv(Lang.t("status_awaiting"), 13f, true, Color.parseColor("#B9770E")))
+                val confirm = goldBtn(Lang.t("admin_confirm"))
+                confirm.setOnClickListener {
+                    // ONLY this admin action releases the order to the seller
+                    // and unlocks contact for both sides.
+                    Store.update("orders", o.optString("id")) { it.put("status", "RELEASED") }
+                    Store.notify(o.optString("sellerEmail"),
+                        Lang.t("n_order_released") + " " + o.optString("title"))
+                    Store.notify(o.optString("buyerEmail"),
+                        Lang.t("n_order_confirmed") + " " + o.optString("title"))
+                    pushSystemNotification("PALLET PRO", Lang.t("admin_confirmed_msg"))
+                    toast(Lang.t("admin_confirmed_msg"))
+                    showTab("account")
+                }
+                c.addView(confirm)
+            }
+            else -> c.addView(tv(Lang.t("status_released"), 13f, true, Color.parseColor("#1E8449")))
         }
         return c
     }

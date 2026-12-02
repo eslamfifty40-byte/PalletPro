@@ -78,6 +78,11 @@ object SecureStore {
     }
 }
 
+/** SHA-256 hex digest (the admin password is stored only as this hash). */
+fun sha256Hex(input: String): String =
+    MessageDigest.getInstance("SHA-256").digest(input.toByteArray(Charsets.UTF_8))
+        .joinToString("") { "%02x".format(it) }
+
 /**
  * Startup integrity checks, enforced on release (non-debuggable) builds only:
  *  - a debugger must not be attached;

@@ -30,4 +30,16 @@ object ApiConfig {
      * traders or buyers.
      */
     const val OWNER_EMAIL = "hamdan@palletpro.fr"
+
+    // ---------- Email (OTP) delivery ----------
+    /**
+     * TODO (owner): put the app's sending Gmail address in [SMTP_USER] and its
+     * Google **App Password** in [SMTP_PASS] to deliver verification/reset
+     * codes by real email. While these are empty, [Mailer] runs in TEST MODE:
+     * the code is shown inside the app's sign-up/reset flow only.
+     */
+    const val SMTP_HOST = "smtp.gmail.com"
+    const val SMTP_PORT = 587
+    const val SMTP_USER = ""
+    const val SMTP_PASS = ""
 }
