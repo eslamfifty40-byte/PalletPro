@@ -33,26 +33,28 @@ object ApiConfig {
 
     // ---------- Email (OTP) delivery ----------
     /**
-     * The app's official Gmail mailbox — used BOTH as the sending account
-     * ([SMTP_USER] / [MAIL_FROM]) for verification/reset codes AND as the
-     * owner's notification inbox ([OWNER_NOTIFICATION_EMAIL]): every
-     * important event (new order, transfer awaiting confirmation, new offer,
-     * new buy request, new listing) is emailed here immediately.
+     * The app's official Gmail mailbox — used BOTH as the default sending
+     * account for verification/reset codes AND as the owner's notification
+     * inbox ([OWNER_NOTIFICATION_EMAIL]): every important event (new order,
+     * payment proof awaiting review, new offer, new buy request, new
+     * listing) is emailed here immediately.
      *
-     * TODO (owner): put this mailbox's Google **App Password** in [SMTP_PASS]
-     * to activate real email delivery. While [SMTP_PASS] is empty, [Mailer]
-     * runs in TEST MODE: codes are shown inside the app's sign-up/reset flow
-     * only, and owner-notification emails silently no-op.
+     * REAL DELIVERY (v1.0.6): [Mailer] speaks SMTP directly (implicit SSL
+     * to [SMTP_HOST]:[SMTP_PORT], AUTH LOGIN). The sending Gmail and its
+     * Google **App Password** are configured by the owner in the admin
+     * panel («إعداد بريد الإرسال») and stored ONLY in the encrypted store
+     * (Store.mailUser / Store.mailAppPassword) — never in source code.
+     * Until configured, codes are NOT shown anywhere in the app (no test
+     * mode): the code flows refuse with an honest "mail not configured"
+     * message.
      */
     const val SMTP_HOST = "smtp.gmail.com"
-    const val SMTP_PORT = 587
+    const val SMTP_PORT = 465
     const val SMTP_USER = "palletpro.france@gmail.com"
 
-    /** "From" address on every email the app sends. */
+    /** "From" address on every email the app sends (defaults to the
+     *  configured sending Gmail when the admin changed it). */
     const val MAIL_FROM = "palletpro.france@gmail.com"
-
-    /** OWNER: replace with the Google App Password of [SMTP_USER]. */
-    const val SMTP_PASS = ""
 
     /** Owner inbox: all important app events are emailed to this address. */
     const val OWNER_NOTIFICATION_EMAIL = "palletpro.france@gmail.com"

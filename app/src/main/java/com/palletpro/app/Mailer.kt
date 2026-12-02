@@ -1,43 +1,70 @@
 package com.palletpro.app
 
+import android.util.Base64
+import java.io.BufferedReader
+import java.io.BufferedWriter
+import java.io.InputStreamReader
+import java.io.OutputStreamWriter
+import javax.net.ssl.SSLSocket
+import javax.net.ssl.SSLSocketFactory
+
 /**
- * Delivers verification (OTP) codes by email, and immediate notification
- * emails to the app owner ([ApiConfig.OWNER_NOTIFICATION_EMAIL]) for every
- * important event (new order, transfer awaiting admin confirmation, new
- * offer, new buy request, new listing).
+ * REAL email delivery (v1.0.6) — a minimal built-in SMTP client, no
+ * external dependencies:
+ *  - implicit SSL socket to smtp.gmail.com:465,
+ *  - AUTH LOGIN with the sending Gmail + its Google **App Password**,
+ *  - plain-text messages (UTF-8, base64 transfer encoding).
  *
- * Until the owner fills in the Google **App Password** in
- * [ApiConfig.SMTP_PASS], this runs in TEST MODE: [sendCode] returns false
- * (the app shows the code inside the same sign-up / password-reset flow,
- * clearly marked as test mode) and [notifyOwner] silently no-ops.
+ * The credentials come from the encrypted store (Store.mailUser /
+ * Store.mailAppPassword), configured by the owner in the admin panel
+ * («إعداد بريد الإرسال»). There is no in-app code display anymore: when mail is
+ * not configured, [isConfigured] is false and the code flows refuse
+ * honestly instead of ever displaying a code inside the app.
+ *
+ * All sends happen on background threads — SMTP never touches the UI.
  */
 object Mailer {
 
     fun isConfigured(): Boolean =
-        ApiConfig.SMTP_USER.isNotEmpty() && ApiConfig.SMTP_PASS.isNotEmpty()
+        !Store.mailUser.isNullOrBlank() && !Store.mailAppPassword.isNullOrBlank()
+
+    /** The effective sending address (admin-configured or the default). */
+    fun fromAddress(): String = Store.mailUser?.takeIf { it.isNotBlank() } ?: ApiConfig.MAIL_FROM
 
     /**
-     * Returns true if the code was actually emailed.
-     * TODO (production): send via SMTP — ApiConfig.SMTP_HOST:ApiConfig.SMTP_PORT
-     * (STARTTLS), authenticating with SMTP_USER / SMTP_PASS, from MAIL_FROM.
+     * Emails a 6-digit verification code. The SMTP attempt runs on a
+     * background thread; [onResult] (also invoked off the UI thread —
+     * callers wrap with runOnUiThread) reports the REAL outcome.
+     * Returns false immediately when mail is not configured.
      */
-    fun sendCode(email: String, code: String): Boolean {
+    fun sendCode(email: String, code: String, onResult: ((Boolean) -> Unit)? = null): Boolean {
         if (!isConfigured()) return false
-        // SMTP send not wired yet — fall back to test-mode display.
-        return false
+        Thread {
+            val ok = sendMailSync(
+                email,
+                "PALLET PRO — verification code / كود التأكيد",
+                "Your PALLET PRO verification code is: $code\n" +
+                    "It is valid for 10 minutes. If you did not request it, ignore this email.\n\n" +
+                    "كود التأكيد بتاعك في PALLET PRO هو: $code\n" +
+                    "الكود صالح لمدة 10 دقائق. لو ما طلبتوش، تجاهل الإيميل ده."
+            ).first
+            try { onResult?.invoke(ok) } catch (e: Exception) { /* UI gone */ }
+        }.start()
+        return true
     }
 
     /**
-     * Immediately emails an important-event notification to the owner inbox
-     * ([ApiConfig.OWNER_NOTIFICATION_EMAIL]). Amounts are allowed in these
-     * emails — they go ONLY to the owner. Runs on a background thread so it
-     * never blocks or delays the UI; silently no-ops in test mode.
+     * Immediately emails an important-event notification to the owner
+     * inbox ([ApiConfig.OWNER_NOTIFICATION_EMAIL]). Amounts are allowed
+     * in these emails — they go ONLY to the owner. Background thread;
+     * silently no-ops while mail is not configured (in-app notifications
+     * remain the source of truth).
      */
     fun notifyOwner(subject: String, body: String) {
-        if (!isConfigured()) return // test mode: silently no-op
+        if (!isConfigured()) return
         Thread {
             try {
-                sendMail(ApiConfig.OWNER_NOTIFICATION_EMAIL, subject, body)
+                sendMailSync(ApiConfig.OWNER_NOTIFICATION_EMAIL, subject, body)
             } catch (e: Exception) {
                 // Best-effort: in-app notifications remain the source of truth.
             }
@@ -45,13 +72,92 @@ object Mailer {
     }
 
     /**
-     * TODO (production): real SMTP send — ApiConfig.SMTP_HOST:ApiConfig.SMTP_PORT
-     * (STARTTLS), auth SMTP_USER / SMTP_PASS, From: ApiConfig.MAIL_FROM.
-     * Returns true only when the message was accepted by the server.
+     * Sends a real test email to the owner mailbox so the admin can verify
+     * his mail settings. MUST be called off the UI thread. Returns
+     * (success, errorDescription) — reported honestly to the admin.
      */
-    private fun sendMail(to: String, subject: String, body: String): Boolean {
-        if (!isConfigured()) return false
-        // SMTP transport not wired yet.
-        return false
+    fun sendTestEmail(): Pair<Boolean, String?> {
+        if (!isConfigured()) return false to "not configured"
+        return sendMailSync(
+            ApiConfig.OWNER_NOTIFICATION_EMAIL,
+            "PALLET PRO — test email / إيميل تجريبي",
+            "This is a test email from your PALLET PRO app.\n" +
+                "If you received it, the sending mailbox is configured correctly " +
+                "and verification codes will be delivered by email.\n\n" +
+                "ده إيميل تجريبي من تطبيق PALLET PRO بتاعك.\n" +
+                "لو وصلك، يبقى بريد الإرسال متظبط صح وأكواد التأكيد هتوصل بالإيميل."
+        )
+    }
+
+    /**
+     * Synchronous SMTP send (call from a background thread only).
+     * Returns (true, null) only when Gmail accepted the message.
+     */
+    fun sendMailSync(to: String, subject: String, body: String): Pair<Boolean, String?> {
+        val user = Store.mailUser?.takeIf { it.isNotBlank() } ?: return false to "no user"
+        val pass = Store.mailAppPassword?.takeIf { it.isNotBlank() } ?: return false to "no password"
+        var socket: SSLSocket? = null
+        try {
+            val factory = SSLSocketFactory.getDefault() as SSLSocketFactory
+            socket = factory.createSocket(ApiConfig.SMTP_HOST, ApiConfig.SMTP_PORT) as SSLSocket
+            socket.soTimeout = 25_000
+            val reader = BufferedReader(InputStreamReader(socket.getInputStream(), Charsets.UTF_8))
+            val writer = BufferedWriter(OutputStreamWriter(socket.getOutputStream(), Charsets.UTF_8))
+
+            fun readResponse(): String {
+                // SMTP replies may span lines: "250-..." until "250 ...".
+                var line = reader.readLine() ?: throw Exception("connection closed")
+                while (line.length >= 4 && line[3] == '-') {
+                    line = reader.readLine() ?: throw Exception("connection closed")
+                }
+                return line
+            }
+            fun expect(code: Int, what: String): String {
+                val r = readResponse()
+                if (!r.startsWith(code.toString())) throw Exception("$what: $r")
+                return r
+            }
+            fun cmd(line: String) {
+                writer.write(line + "\r\n"); writer.flush()
+            }
+
+            expect(220, "greeting")
+            cmd("EHLO palletpro.app")
+            expect(250, "EHLO")
+            cmd("AUTH LOGIN")
+            expect(334, "AUTH LOGIN")
+            cmd(Base64.encodeToString(user.toByteArray(Charsets.UTF_8), Base64.NO_WRAP))
+            expect(334, "AUTH user")
+            cmd(Base64.encodeToString(pass.toByteArray(Charsets.UTF_8), Base64.NO_WRAP))
+            expect(235, "AUTH password")
+            cmd("MAIL FROM:<$user>")
+            expect(250, "MAIL FROM")
+            cmd("RCPT TO:<$to>")
+            val rcpt = readResponse()
+            if (!rcpt.startsWith("250") && !rcpt.startsWith("251")) throw Exception("RCPT TO: $rcpt")
+            cmd("DATA")
+            expect(354, "DATA")
+            val encodedSubject = "=?UTF-8?B?" +
+                Base64.encodeToString(subject.toByteArray(Charsets.UTF_8), Base64.NO_WRAP) + "?="
+            val encodedBody = Base64.encodeToString(body.toByteArray(Charsets.UTF_8), Base64.NO_WRAP)
+                .chunked(76).joinToString("\r\n")
+            writer.write("From: PALLET PRO <$user>\r\n")
+            writer.write("To: <$to>\r\n")
+            writer.write("Subject: $encodedSubject\r\n")
+            writer.write("MIME-Version: 1.0\r\n")
+            writer.write("Content-Type: text/plain; charset=UTF-8\r\n")
+            writer.write("Content-Transfer-Encoding: base64\r\n")
+            writer.write("\r\n")
+            writer.write(encodedBody)
+            writer.write("\r\n.\r\n")
+            writer.flush()
+            expect(250, "message body")
+            try { cmd("QUIT") } catch (e: Exception) { /* already accepted */ }
+            return true to null
+        } catch (e: Exception) {
+            return false to (e.message ?: e.javaClass.simpleName)
+        } finally {
+            try { socket?.close() } catch (e: Exception) { /* ignore */ }
+        }
     }
 }

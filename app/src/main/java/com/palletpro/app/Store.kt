@@ -231,6 +231,20 @@ object Store {
         get() = getSecret("pending_flow")
         set(v) { putSecret("pending_flow", v) }
 
+    // ---------- sending-mailbox configuration (admin panel, encrypted) ----------
+    /** The Gmail that SENDS verification codes and owner notifications.
+     *  Set from the admin panel («إعداد بريد الإرسال»); falls back to the
+     *  official mailbox constant when never set. Stored encrypted. */
+    var mailUser: String?
+        get() = getSecret("mail_user") ?: ApiConfig.SMTP_USER
+        set(v) { putSecret("mail_user", v) }
+
+    /** Google **App Password** of [mailUser]. Lives ONLY in the encrypted
+     *  store — never in code, never in plaintext preferences. */
+    var mailAppPassword: String?
+        get() = getSecret("mail_app_password")
+        set(v) { putSecret("mail_app_password", v) }
+
     // ---------- session (also encrypted at rest) ----------
     var sessionEmail: String?
         get() = getSecret("session_email")

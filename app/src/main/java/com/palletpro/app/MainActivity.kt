@@ -82,6 +82,116 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    // --- payment-proof photo state (buyer submits a transfer screenshot) ---
+    private var proofImageRef: String = ""
+    private var proofPreview: ImageView? = null
+    private var proofPhotoStatus: TextView? = null
+    private var proofCameraFile: File? = null
+
+    private val proofCameraLauncher = registerForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
+        if (ok && proofCameraFile != null) {
+            proofImageRef = "file:" + proofCameraFile!!.absolutePath
+            proofPreview?.let { loadInto(it, proofImageRef) }
+            proofPhotoStatus?.text = Lang.t("photo_ok")
+        }
+    }
+
+    private val proofDocLauncher = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            try {
+                contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            } catch (e: Exception) { /* read permission may still work for session */ }
+            proofImageRef = uri.toString()
+            proofPreview?.let { loadInto(it, proofImageRef) }
+            proofPhotoStatus?.text = Lang.t("photo_ok")
+        }
+    }
+
+    /** Photo picker row for the payment-proof form (camera + files). */
+    private fun proofPhotoRow(): View {
+        proofImageRef = ""
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        proofPreview = ImageView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(150))
+            setBackgroundColor(Color.parseColor("#E8DCC3"))
+            scaleType = ImageView.ScaleType.CENTER_CROP
+        }
+        box.addView(proofPreview)
+        proofPhotoStatus = tv("", 13f)
+        box.addView(proofPhotoStatus)
+        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val cam = darkBtn(Lang.t("btn_camera"))
+        cam.setOnClickListener {
+            val dir = File(cacheDir, "camera").apply { mkdirs() }
+            proofCameraFile = File(dir, "proof_${System.currentTimeMillis()}.jpg")
+            val uri = FileProvider.getUriForFile(this, "$packageName.fileprovider", proofCameraFile!!)
+            proofCameraLauncher.launch(uri)
+        }
+        val files = darkBtn(Lang.t("btn_files"))
+        files.setOnClickListener { proofDocLauncher.launch(arrayOf("image/*")) }
+        row.addView(cam, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        row.addView(files, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        box.addView(row)
+        return box
+    }
+
+    // --- admin listing-edit photo state (change a listing's photo) ---
+    private var editImageRef: String = ""
+    private var editPreview: ImageView? = null
+    private var editPhotoStatus: TextView? = null
+    private var editCameraFile: File? = null
+
+    private val editCameraLauncher = registerForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
+        if (ok && editCameraFile != null) {
+            editImageRef = "file:" + editCameraFile!!.absolutePath
+            editPreview?.let { loadInto(it, editImageRef) }
+            editPhotoStatus?.text = Lang.t("photo_ok")
+        }
+    }
+
+    private val editDocLauncher = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            try {
+                contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            } catch (e: Exception) { /* read permission may still work for session */ }
+            editImageRef = uri.toString()
+            editPreview?.let { loadInto(it, editImageRef) }
+            editPhotoStatus?.text = Lang.t("photo_ok")
+        }
+    }
+
+    /** Photo picker row for the admin listing-edit form, prefilled with
+     *  the listing's current photo; [editImageRef] stays empty until the
+     *  admin actually picks a new one. */
+    private fun editPhotoRow(currentRef: String): View {
+        editImageRef = ""
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        box.addView(tv(Lang.t("change_photo"), 14f, true))
+        editPreview = ImageView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(150))
+            setBackgroundColor(Color.parseColor("#E8DCC3"))
+            scaleType = ImageView.ScaleType.CENTER_CROP
+        }
+        if (currentRef.isNotEmpty()) loadInto(editPreview!!, currentRef)
+        box.addView(editPreview)
+        editPhotoStatus = tv("", 13f)
+        box.addView(editPhotoStatus)
+        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val cam = darkBtn(Lang.t("btn_camera"))
+        cam.setOnClickListener {
+            val dir = File(cacheDir, "camera").apply { mkdirs() }
+            editCameraFile = File(dir, "edit_${System.currentTimeMillis()}.jpg")
+            val uri = FileProvider.getUriForFile(this, "$packageName.fileprovider", editCameraFile!!)
+            editCameraLauncher.launch(uri)
+        }
+        val files = darkBtn(Lang.t("btn_files"))
+        files.setOnClickListener { editDocLauncher.launch(arrayOf("image/*")) }
+        row.addView(cam, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        row.addView(files, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        box.addView(row)
+        return box
+    }
+
     // First-launch permission chain — each step continues whatever the
     // result (denial is graceful, the app keeps working):
     // notifications -> camera -> location -> files/media.
@@ -252,13 +362,17 @@ class MainActivity : AppCompatActivity() {
     }
 
     /**
-     * Wraps a password [field] in a row with an eye toggle button at its
-     * end (framework-only, no new dependencies). Tapping the eye switches
-     * the field between masked dots (PasswordTransformationMethod) and
-     * plain text (HideReturnsTransformationMethod), preserving the cursor
-     * position and the field's own styling — the eye button lights up gold
-     * while the password is visible. Used by EVERY password field in the
-     * app (sign-in, sign-up, reset, change-password, admin).
+     * Wraps a password [field] in a row with an eye toggle button at the
+     * START side of the field (framework-only, no new dependencies): the
+     * eye is added FIRST in the horizontal row, so in the RTL Arabic
+     * layout it lands on the RIGHT of the field and in LTR languages on
+     * the LEFT — always the start side, as the owner asked. Tapping the
+     * eye switches the field between masked dots
+     * (PasswordTransformationMethod) and plain text
+     * (HideReturnsTransformationMethod), preserving the cursor position
+     * and the field's own styling — the eye button lights up gold while
+     * the password is visible. Used by EVERY password field in the app
+     * (sign-in, sign-up, reset, change-password, admin, mail setup).
      */
     private fun passwordRow(field: EditText): View {
         val row = LinearLayout(this).apply {
@@ -268,8 +382,7 @@ class MainActivity : AppCompatActivity() {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
         }
         field.layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-            .apply { setMargins(0, dp(4), dp(6), dp(8)) }
-        row.addView(field)
+            .apply { setMargins(0, dp(4), 0, dp(8)) }
         var shown = false
         val eye = Button(this).apply {
             text = "👁"
@@ -282,7 +395,7 @@ class MainActivity : AppCompatActivity() {
                 setStroke(dp(1), Color.parseColor("#C99700"))
             }
             layoutParams = LinearLayout.LayoutParams(dp(50), dp(46))
-                .apply { setMargins(0, dp(4), 0, dp(8)) }
+                .apply { setMargins(0, dp(4), 0, dp(8)); marginEnd = dp(6) }
             setOnClickListener {
                 shown = !shown
                 val selStart = field.selectionStart
@@ -299,7 +412,9 @@ class MainActivity : AppCompatActivity() {
                     selStart.coerceIn(0, len), selEnd.coerceIn(0, len))
             }
         }
+        // Eye FIRST (start side), then the field — in both directions.
         row.addView(eye)
+        row.addView(field)
         return row
     }
 
@@ -899,24 +1014,59 @@ class MainActivity : AppCompatActivity() {
             })
             recalc()
             c.addView(summary)
+            // ---- buyer details (the admin reviews them BEFORE anything
+            // reaches the seller; nobody can contact the trader before
+            // ordering): name, contact phone, address, delivery method. ----
+            val myRecord = Store.findUser(me)
+            val nameIn = input(Lang.t("field_name")).apply { setText(Store.sessionName ?: "") }
+            c.addView(nameIn)
+            val phoneIn = input(Lang.t("field_phone")).apply {
+                setText(myRecord?.optString("phone") ?: "")
+                inputType = android.text.InputType.TYPE_CLASS_PHONE
+            }
+            c.addView(phoneIn)
+            val addressIn = input(Lang.t("field_address")); c.addView(addressIn)
+            c.addView(tv(Lang.t("delivery_method"), 14f, true))
+            val deliveryGroup = RadioGroup(this).apply { orientation = RadioGroup.VERTICAL }
+            val rbPickup = darkRadio(Lang.t("delivery_pickup"))
+            val rbShip = darkRadio(Lang.t("delivery_ship"))
+            deliveryGroup.addView(rbPickup); deliveryGroup.addView(rbShip)
+            deliveryGroup.check(rbPickup.id)
+            c.addView(deliveryGroup)
             c.addView(tv(Lang.t("held_msg"), 13f))
             val confirm = goldBtn(Lang.t("confirm_order"))
             confirm.setOnClickListener {
                 val q = qtyInput.text.toString().toIntOrNull() ?: 0
                 if (q <= 0) return@setOnClickListener
+                val buyerName = nameIn.text.toString().trim()
+                val buyerPhone = phoneIn.text.toString().trim()
+                val buyerAddress = addressIn.text.toString().trim()
+                val ship = deliveryGroup.checkedRadioButtonId == rbShip.id
+                if (buyerName.isEmpty() || buyerPhone.isEmpty() || (ship && buyerAddress.isEmpty())) {
+                    toast(Lang.t("field_name") + " / " + Lang.t("field_phone") +
+                        (if (ship) " / " + Lang.t("field_address") else ""))
+                    return@setOnClickListener
+                }
                 val unit = priceForQty(l, q)
                 val total = unit * q
+                // NEW FLOW: the order goes to the ADMIN FIRST (PENDING_ADMIN)
+                // — invisible to the seller until the admin accepts it, the
+                // buyer pays the commission and the admin accepts the proof.
                 Store.add("orders", JSONObject()
-                    .put("buyerEmail", me).put("buyerName", Store.sessionName ?: "")
+                    .put("buyerEmail", me).put("buyerName", buyerName)
+                    .put("buyerPhone", buyerPhone).put("buyerAddress", buyerAddress)
+                    .put("deliveryMethod", if (ship) "ship" else "pickup")
                     .put("sellerEmail", l.optString("sellerEmail")).put("sellerName", l.optString("sellerName"))
                     .put("listingId", l.optString("id")).put("title", l.optString("title"))
                     .put("qty", q).put("unitPrice", unit).put("total", total)
                     .put("commission", total * ApiConfig.COMMISSION_RATE)
-                    .put("status", "HELD"))
-                // Owner email (amounts allowed — owner only): new order held.
+                    .put("status", "PENDING_ADMIN"))
+                Store.notify("ADMIN", Lang.t("n_admin_new_order") + " " + l.optString("title"))
+                // Owner email (amounts allowed — owner only): new order pending admin.
                 Mailer.notifyOwner(
-                    "PALLET PRO — New order (HELD)",
-                    "Listing: ${l.optString("title")}\nBuyer: ${Store.sessionName} ($me)\n" +
+                    "PALLET PRO — New order (PENDING ADMIN APPROVAL)",
+                    "Listing: ${l.optString("title")}\nBuyer: $buyerName ($me) · $buyerPhone\n" +
+                        "Delivery: ${if (ship) "ship to: $buyerAddress" else "pickup at trader"}\n" +
                         "Qty: $q × ${money(unit)} = ${money(total)}\n" +
                         "Commission (10%): ${money(total * ApiConfig.COMMISSION_RATE)}")
                 toast(Lang.t("order_created"))
@@ -1172,17 +1322,23 @@ class MainActivity : AppCompatActivity() {
                     val acc = goldBtn(Lang.t("accept_offer"))
                     acc.setOnClickListener {
                         val total = of.optDouble("price") * of.optInt("qty")
+                        // Same rule as listing orders: the deal goes to the
+                        // ADMIN FIRST (PENDING_ADMIN) before anything else.
                         Store.add("orders", JSONObject()
                             .put("buyerEmail", me).put("buyerName", Store.sessionName ?: "")
+                            .put("buyerPhone", Store.findUser(me)?.optString("phone") ?: "")
+                            .put("buyerAddress", "").put("deliveryMethod", "pickup")
                             .put("sellerEmail", of.optString("offererEmail")).put("sellerName", of.optString("offererName"))
                             .put("offerId", of.optString("id"))
                             .put("title", typeLabel(r.optString("type")) + " — " + r.optString("city"))
                             .put("qty", of.optInt("qty")).put("unitPrice", of.optDouble("price"))
                             .put("total", total).put("commission", total * ApiConfig.COMMISSION_RATE)
-                            .put("status", "HELD"))
-                        // Owner email (amounts allowed — owner only): deal/order held.
+                            .put("status", "PENDING_ADMIN"))
+                        Store.notify("ADMIN", Lang.t("n_admin_new_order") + " " +
+                            typeLabel(r.optString("type")) + " — " + r.optString("city"))
+                        // Owner email (amounts allowed — owner only): deal pending admin.
                         Mailer.notifyOwner(
-                            "PALLET PRO — New deal from accepted offer (HELD)",
+                            "PALLET PRO — New deal from accepted offer (PENDING ADMIN APPROVAL)",
                             "Listing: ${typeLabel(r.optString("type"))} — ${r.optString("city")}\n" +
                                 "Buyer: ${Store.sessionName} ($me)\nSeller: ${of.optString("offererName")} (${of.optString("offererEmail")})\n" +
                                 "Qty: ${of.optInt("qty")} × ${money(of.optDouble("price"))} = ${money(total)}\n" +
@@ -1191,8 +1347,8 @@ class MainActivity : AppCompatActivity() {
                         showTab("account")
                     }
                     box.addView(acc)
-                } else if (deal.optString("status") == "HELD") {
-                    box.addView(tv(Lang.t("status_held"), 13f, true, Color.parseColor("#C0392B")))
+                } else if (deal.optString("status") != "RELEASED" && deal.optString("status") != "CANCELLED") {
+                    box.addView(tv(Lang.t("status_pending_admin"), 13f, true, Color.parseColor("#C0392B")))
                 }
                 c.addView(box)
             }
@@ -1251,13 +1407,26 @@ class MainActivity : AppCompatActivity() {
         return true
     }
 
-    private fun testModeNotice(c: LinearLayout, p: JSONObject) {
+    /**
+     * REAL EMAIL ONLY (v1.0.6): verification codes are delivered by REAL
+     * email only and are never displayed inside the app. When the sending
+     * mailbox is not configured yet, every code flow stops here with an
+     * honest message and NO pending flow is created. Returns true when
+     * mail is configured and the flow may proceed.
+     */
+    private fun requireMailConfigured(): Boolean {
         if (!Mailer.isConfigured()) {
-            // TEST MODE (no sending Gmail configured): the code is shown only
-            // here, inside this same sign-up/reset flow — never elsewhere.
-            c.addView(tv(
-                Lang.t("test_mode_msg") + "\n" + p.optString("code"),
-                17f, true, Color.parseColor("#C0392B")))
+            toast(Lang.t("mail_not_configured"))
+            return false
+        }
+        return true
+    }
+
+    /** Sends a code by real email; if the SMTP attempt itself fails, the
+     *  user is told honestly (on the UI thread) instead of waiting forever. */
+    private fun sendCodeOrReport(email: String, code: String) {
+        Mailer.sendCode(email, code) { ok ->
+            if (!ok) runOnUiThread { toast(Lang.t("mail_send_failed")) }
         }
     }
 
@@ -1288,6 +1457,8 @@ class MainActivity : AppCompatActivity() {
             if (Store.findUser(email) != null) {
                 toast(Lang.t("email_taken")); return@setOnClickListener
             }
+            // Codes go by REAL email only — no mail config, no code flow.
+            if (!requireMailConfigured()) return@setOnClickListener
             val code = (100000..999999).random().toString()
             Store.pendingJson = JSONObject()
                 .put("kind", "signup").put("name", name).put("email", email)
@@ -1296,7 +1467,7 @@ class MainActivity : AppCompatActivity() {
                 .put("pwHash", sha256Hex(pw)).put("code", code)
                 .put("expiresAt", System.currentTimeMillis() + 10 * 60 * 1000L)
                 .put("attempts", 0).toString()
-            Mailer.sendCode(email, code)
+            sendCodeOrReport(email, code)
             showRaw(verifyView())
         }
         c.addView(btn)
@@ -1312,7 +1483,6 @@ class MainActivity : AppCompatActivity() {
         c.addView(tv(Lang.t("verify_title"), 18f, true))
         c.addView(tv(Lang.t("verify_msg"), 13f))
         if (p == null) { col.addView(c); return scrollOf(col) }
-        testModeNotice(c, p)
         val codeIn = input(Lang.t("field_code"), numeric = true); c.addView(codeIn)
         val btn = goldBtn(Lang.t("btn_verify"))
         btn.setOnClickListener {
@@ -1348,12 +1518,14 @@ class MainActivity : AppCompatActivity() {
             if (Store.findUser(email) == null) {
                 toast(Lang.t("account_not_found")); return@setOnClickListener
             }
+            // Codes go by REAL email only — no mail config, no code flow.
+            if (!requireMailConfigured()) return@setOnClickListener
             val code = (100000..999999).random().toString()
             Store.pendingJson = JSONObject()
                 .put("kind", "reset").put("email", email).put("code", code)
                 .put("expiresAt", System.currentTimeMillis() + 10 * 60 * 1000L)
                 .put("attempts", 0).toString()
-            Mailer.sendCode(email, code)
+            sendCodeOrReport(email, code)
             showRaw(resetView()) { showRaw(forgotView(), "account") }
         }
         c.addView(btn)
@@ -1370,7 +1542,6 @@ class MainActivity : AppCompatActivity() {
         c.addView(tv(Lang.t("reset_title"), 18f, true))
         c.addView(tv(Lang.t("verify_msg"), 13f))
         if (p == null) { col.addView(c); return scrollOf(col) }
-        testModeNotice(c, p)
         val codeIn = input(Lang.t("field_code"), numeric = true); c.addView(codeIn)
         val newPwIn = input(Lang.t("field_new_pw")).apply {
             inputType = android.text.InputType.TYPE_CLASS_TEXT or
@@ -1578,11 +1749,12 @@ class MainActivity : AppCompatActivity() {
     }
 
     /**
-     * «الدخول بالجيميل» flow: a 6-digit verification code is sent to the
-     * chosen Gmail (Mailer — with the honest in-app test-mode notice while
-     * no sending mailbox is configured), then gmailVerifyView collects it.
-     * The admin Gmail is excluded here: the admin always signs in with his
-     * password (attemptSignIn checks those credentials FIRST).
+     * «الدخول بالجيميل» flow: a 6-digit verification code is sent by REAL
+     * email to the chosen Gmail (Mailer), then gmailVerifyView collects
+     * it. Real email only: without a configured sending mailbox the flow
+     * refuses honestly and creates nothing. The admin Gmail is excluded
+     * here: the admin always signs in with his password (attemptSignIn
+     * checks those credentials FIRST).
      */
     private fun startGmailCodeSignIn(email: String) {
         if (!email.contains("@") || !email.contains(".")) {
@@ -1591,12 +1763,13 @@ class MainActivity : AppCompatActivity() {
         if (email == ApiConfig.OWNER_NOTIFICATION_EMAIL) {
             toast(Lang.t("admin_use_password")); return
         }
+        if (!requireMailConfigured()) return
         val code = (100000..999999).random().toString()
         Store.pendingJson = JSONObject()
             .put("kind", "gmail").put("email", email).put("code", code)
             .put("expiresAt", System.currentTimeMillis() + 10 * 60 * 1000L)
             .put("attempts", 0).toString()
-        Mailer.sendCode(email, code)
+        sendCodeOrReport(email, code)
         showRaw(gmailVerifyView())
     }
 
@@ -1609,7 +1782,6 @@ class MainActivity : AppCompatActivity() {
         c.addView(tv(Lang.t("verify_title"), 18f, true))
         c.addView(tv(Lang.t("verify_msg"), 13f))
         if (p == null) { col.addView(c); return scrollOf(col) }
-        testModeNotice(c, p)
         val codeIn = input(Lang.t("field_code"), numeric = true); c.addView(codeIn)
         val btn = goldBtn(Lang.t("btn_verify"))
         btn.setOnClickListener {
@@ -1857,23 +2029,55 @@ class MainActivity : AppCompatActivity() {
         c.addView(tv(
             o.optInt("qty").toString() + " × " + money(o.optDouble("unitPrice")) + " = " + money(o.optDouble("total")), 13f))
         val status = o.optString("status")
-        if (status == "HELD" || status == "AWAITING") {
-            c.addView(tv(
-                if (status == "HELD") Lang.t("status_held") else Lang.t("status_awaiting"),
-                13f, true, Color.parseColor("#C0392B")))
-            c.addView(tv(Lang.t("contact_locked"), 12f))
-            if (mine && status == "HELD") {
+        when {
+            status == "RELEASED" -> {
+                c.addView(tv(Lang.t("status_released"), 13f, true, Color.parseColor("#1E8449")))
+                if (mine) {
+                    c.addView(tv(Lang.t("contact_seller") + " " + o.optString("sellerName") + " (" + o.optString("sellerEmail") + ")", 13f, true))
+                } else {
+                    c.addView(tv(Lang.t("contact_buyer") + " " + o.optString("buyerName") + " (" + o.optString("buyerEmail") + ")", 13f, true))
+                    if (o.optString("buyerPhone").isNotEmpty()) {
+                        c.addView(tv(Lang.t("field_phone") + ": " + o.optString("buyerPhone"), 13f, true))
+                    }
+                    val dm = o.optString("deliveryMethod")
+                    if (dm.isNotEmpty()) {
+                        c.addView(tv(Lang.t("delivery_method") + " " +
+                            Lang.t(if (dm == "ship") "delivery_ship" else "delivery_pickup"), 13f))
+                    }
+                    if (dm == "ship" && o.optString("buyerAddress").isNotEmpty()) {
+                        c.addView(tv(Lang.t("field_address") + ": " + o.optString("buyerAddress"), 13f))
+                    }
+                }
+            }
+            status == "CANCELLED" -> {
+                c.addView(tv(Lang.t("status_cancelled"), 13f, true, Color.parseColor("#C0392B")))
+            }
+            !mine -> {
+                // Non-released orders never reach the seller's lists; if one
+                // is rendered anyway, show no details and NO commission.
+                c.addView(tv(Lang.t("contact_locked"), 12f))
+            }
+            // ---- buyer side of the admin-first flow ----
+            status == "PENDING_ADMIN" || status == "HELD" -> {
+                // Step 1: the ADMIN reviews and accepts first. The seller
+                // knows nothing yet and contacts stay locked.
+                c.addView(tv(Lang.t("status_pending_admin"), 13f, true, Color.parseColor("#C0392B")))
+                c.addView(tv(Lang.t("contact_locked"), 12f))
+            }
+            status == "PAYMENT_REQUESTED" -> {
+                // Step 2: admin accepted → the buyer pays the commission to
+                // the admin's account, then submits the payment PROOF.
+                c.addView(tv(Lang.t("status_payment_requested"), 13f, true, Color.parseColor("#B9770E")))
+                if (o.optString("adminComment").isNotEmpty()) {
+                    c.addView(tv(Lang.t("admin_comment_lbl") + " " + o.optString("adminComment"),
+                        13f, true, Color.parseColor("#C0392B")))
+                }
                 // The ONLY place a commission amount is ever shown: the
-                // buyer's own payment step for his own order — together with
-                // the admin's active payment methods. The buyer transfers
-                // externally and taps "I sent the transfer"; that alone does
-                // NOT release anything — only the admin confirming receipt
-                // releases the order to the seller (see adminPanel).
+                // buyer's own payment step for his own order.
+                c.addView(tv(Lang.t("pay_now_title"), 14f, true, Color.parseColor("#8A6800")))
                 c.addView(tv(
                     Lang.t("commission") + " " + money(o.optDouble("commission")) + "\n" + Lang.t("commission_rule"),
                     13f, true, Color.parseColor("#8A6800")))
-                c.addView(tv(Lang.t("held_msg"), 12f))
-                c.addView(tv(Lang.t("payment_methods"), 14f, true))
                 val methods = Store.all("payment_methods").filter { it.optBoolean("active", true) }
                 if (methods.isEmpty()) {
                     c.addView(tv(Lang.t("no_payment_methods"), 12f))
@@ -1885,33 +2089,54 @@ class MainActivity : AppCompatActivity() {
                         "• " + head + "\n" + m.optString("details") + "\n" + m.optString("instructions"),
                         12f))
                 }
-                val sent = goldBtn(Lang.t("btn_sent"))
-                sent.setOnClickListener {
-                    Store.update("orders", o.optString("id")) { it.put("status", "AWAITING") }
-                    Store.notify("ADMIN", Lang.t("n_admin_payment") + " " + o.optString("title"))
-                    // Owner email (amounts allowed — owner only): buyer says the
-                    // transfer was sent; awaiting admin confirmation of receipt.
+                // ---- proof submission form ----
+                c.addView(tv(Lang.t("proof_title"), 15f, true))
+                val txnIn = input(Lang.t("proof_txn")); c.addView(txnIn)
+                val payerIn = input(Lang.t("proof_payer")).apply { setText(o.optString("buyerName")) }
+                c.addView(payerIn)
+                val fromIn = input(Lang.t("proof_from")); c.addView(fromIn)
+                c.addView(tv(Lang.t("proof_photo"), 13f, true))
+                c.addView(proofPhotoRow())
+                val submit = goldBtn(Lang.t("btn_submit_proof"))
+                submit.setOnClickListener {
+                    val txn = txnIn.text.toString().trim()
+                    val payer = payerIn.text.toString().trim()
+                    val from = fromIn.text.toString().trim()
+                    if (txn.isEmpty() || payer.isEmpty() || proofImageRef.isEmpty()) {
+                        toast(Lang.t("proof_required")); return@setOnClickListener
+                    }
+                    val shot = proofImageRef
+                    Store.update("orders", o.optString("id")) {
+                        it.put("status", "PROOF_SUBMITTED")
+                        it.put("proofTxn", txn).put("proofPayer", payer)
+                        it.put("proofFrom", from).put("proofImage", shot)
+                        it.remove("adminComment")
+                    }
+                    Store.notify("ADMIN", Lang.t("n_admin_proof") + " " + o.optString("title"))
+                    // Owner email (amounts allowed — owner only): proof to review.
                     Mailer.notifyOwner(
-                        "PALLET PRO — Transfer sent, awaiting your confirmation",
+                        "PALLET PRO — Payment proof submitted, review it",
                         "Order: ${o.optString("title")}\n" +
                             "Buyer: ${o.optString("buyerName")} (${o.optString("buyerEmail")})\n" +
-                            "Seller: ${o.optString("sellerName")} (${o.optString("sellerEmail")})\n" +
-                            "Qty: ${o.optInt("qty")} × ${money(o.optDouble("unitPrice"))} = ${money(o.optDouble("total"))}\n" +
-                            "Commission to confirm (10%): ${money(o.optDouble("commission"))}")
-                    toast(Lang.t("sent_msg"))
+                            "Transaction #: $txn · Payer: $payer · Paid from: $from\n" +
+                            "Commission (10%): ${money(o.optDouble("commission"))}\n" +
+                            "The screenshot is attached to the order inside the app.")
+                    toast(Lang.t("proof_submitted_msg"))
                     showTab("account")
                 }
-                c.addView(sent)
-            } else if (mine) {
-                c.addView(tv(Lang.t("status_awaiting"), 12f))
+                c.addView(submit)
             }
-        } else {
-            c.addView(tv(Lang.t("status_released"), 13f, true, Color.parseColor("#1E8449")))
-            if (mine) {
-                c.addView(tv(Lang.t("contact_seller") + " " + o.optString("sellerName") + " (" + o.optString("sellerEmail") + ")", 13f, true))
-            } else {
-                c.addView(tv(Lang.t("contact_buyer") + " " + o.optString("buyerName") + " (" + o.optString("buyerEmail") + ")", 13f, true))
+            status == "PROOF_SUBMITTED" || status == "AWAITING" -> {
+                // Step 3: proof is with the admin (AWAITING = legacy
+                // "transfer sent" from the old flow, same review step).
+                c.addView(tv(Lang.t("status_proof_review"), 13f, true, Color.parseColor("#B9770E")))
+                if (o.optString("proofTxn").isNotEmpty()) {
+                    c.addView(tv(Lang.t("proof_txn") + ": " + o.optString("proofTxn") +
+                        " · " + o.optString("proofPayer"), 12f))
+                }
+                c.addView(tv(Lang.t("contact_locked"), 12f))
             }
+            else -> c.addView(tv(Lang.t("contact_locked"), 12f))
         }
         return c
     }
@@ -1935,7 +2160,7 @@ class MainActivity : AppCompatActivity() {
         val allOrdersForProfit = Store.all("orders")
         val releasedForProfit = allOrdersForProfit.filter { it.optString("status") == "RELEASED" }
         val pendingForProfit = allOrdersForProfit.filter {
-            it.optString("status") == "HELD" || it.optString("status") == "AWAITING"
+            it.optString("status") in listOf("PENDING_ADMIN", "PAYMENT_REQUESTED", "PROOF_SUBMITTED", "HELD", "AWAITING")
         }
         val profits = card()
         profits.addView(tv(Lang.t("profits_title"), 16f, true, Color.parseColor("#8A6800")))
@@ -1978,6 +2203,61 @@ class MainActivity : AppCompatActivity() {
         }
         pwTop.addView(savePwBtn)
         col.addView(pwTop)
+
+        // --- SENDING-MAILBOX SETUP (v1.0.6): the Gmail + App Password that
+        // send ALL verification codes and owner notifications by REAL email.
+        // Stored ONLY in the encrypted store (Store.mailUser /
+        // Store.mailAppPassword) — never in code or plaintext. ---
+        val mailCard = card()
+        mailCard.addView(tv(Lang.t("mail_settings"), 18f, true, Color.parseColor("#8A6800")))
+        mailCard.addView(tv(
+            if (Mailer.isConfigured()) Lang.t("mail_status_on") else Lang.t("mail_status_off"),
+            13f, true, Color.parseColor(if (Mailer.isConfigured()) "#1E8449" else "#C0392B")))
+        val mailUserIn = input(Lang.t("mail_user")).apply {
+            setText(Store.mailUser ?: "")
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or
+                android.text.InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS
+        }
+        mailCard.addView(mailUserIn)
+        val mailPwIn = input(
+            if (Store.mailAppPassword.isNullOrEmpty()) Lang.t("mail_app_pw") else Lang.t("mail_app_pw_saved")
+        ).apply {
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or
+                android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+        }
+        mailCard.addView(passwordRow(mailPwIn))
+        val saveMail = goldBtn(Lang.t("btn_save_mail"))
+        saveMail.setOnClickListener {
+            val u = mailUserIn.text.toString().trim().lowercase()
+            if (u.contains("@")) Store.mailUser = u
+            val p = mailPwIn.text.toString().trim()
+            if (p.isNotEmpty()) Store.mailAppPassword = p.replace(" ", "")
+            toast(Lang.t("mail_saved"))
+            showTab("account")
+        }
+        mailCard.addView(saveMail)
+        val testMail = darkBtn(Lang.t("btn_test_mail"))
+        testMail.setOnClickListener {
+            // Save first (same rules as the save button) so the test uses
+            // exactly what the admin just typed.
+            val u = mailUserIn.text.toString().trim().lowercase()
+            if (u.contains("@")) Store.mailUser = u
+            val p = mailPwIn.text.toString().trim()
+            if (p.isNotEmpty()) Store.mailAppPassword = p.replace(" ", "")
+            if (!Mailer.isConfigured()) {
+                toast(Lang.t("mail_not_configured")); return@setOnClickListener
+            }
+            toast(Lang.t("mail_test_sending"))
+            Thread {
+                val (ok, err) = Mailer.sendTestEmail()
+                runOnUiThread {
+                    toast(if (ok) Lang.t("mail_test_ok")
+                        else Lang.t("mail_test_failed") + " " + (err ?: ""))
+                }
+            }.start()
+        }
+        mailCard.addView(testMail)
+        col.addView(mailCard)
 
         // --- payment methods CRUD (stored encrypted; buyer sees active ones) ---
         val pm = card()
@@ -2049,16 +2329,29 @@ class MainActivity : AppCompatActivity() {
         // (The change-admin-password section lives at the TOP of this panel,
         // right after the profits summary — see above.)
 
-        // --- ALL DEALS, split: pending my approval vs completed/released ---
+        // --- ALL DEALS, split by the admin-first flow stages:
+        // 1) PENDING_ADMIN — new orders awaiting MY acceptance (legacy HELD
+        //    orders from the old flow land here too);
+        // 2) PAYMENT_REQUESTED / PROOF_SUBMITTED — buyer must pay, or his
+        //    proof awaits my review (legacy AWAITING = same review step);
+        // 3) RELEASED / CANCELLED — finished deals. ---
         col.addView(tv(Lang.t("all_orders"), 17f, true, Color.parseColor("#E8B923")))
         val allOrders = Store.all("orders")
         val pendingDeals = allOrders.filter {
-            it.optString("status") == "HELD" || it.optString("status") == "AWAITING"
+            it.optString("status") == "PENDING_ADMIN" || it.optString("status") == "HELD"
         }
-        val completedDeals = allOrders.filter { it.optString("status") == "RELEASED" }
+        val paymentDeals = allOrders.filter {
+            it.optString("status") in listOf("PAYMENT_REQUESTED", "PROOF_SUBMITTED", "AWAITING")
+        }
+        val completedDeals = allOrders.filter {
+            it.optString("status") == "RELEASED" || it.optString("status") == "CANCELLED"
+        }
         col.addView(tv(Lang.t("deals_pending") + " (" + pendingDeals.size + ")", 16f, true, Color.parseColor("#E8B923")))
         if (pendingDeals.isEmpty()) col.addView(tv(Lang.t("no_orders"), 13f, false, Color.WHITE))
         pendingDeals.reversed().forEach { col.addView(adminOrderCard(it)) }
+        col.addView(tv(Lang.t("deals_payment") + " (" + paymentDeals.size + ")", 16f, true, Color.parseColor("#E8B923")))
+        if (paymentDeals.isEmpty()) col.addView(tv(Lang.t("no_orders"), 13f, false, Color.WHITE))
+        paymentDeals.reversed().forEach { col.addView(adminOrderCard(it)) }
         col.addView(tv(Lang.t("deals_completed") + " (" + completedDeals.size + ")", 16f, true, Color.parseColor("#E8B923")))
         if (completedDeals.isEmpty()) col.addView(tv(Lang.t("no_orders"), 13f, false, Color.WHITE))
         completedDeals.reversed().forEach { col.addView(adminOrderCard(it)) }
@@ -2067,6 +2360,11 @@ class MainActivity : AppCompatActivity() {
         col.addView(tv(Lang.t("moderation"), 17f, true, Color.parseColor("#E8B923")))
         val modListings = card()
         modListings.addView(tv(Lang.t("market_title"), 15f, true))
+        // The admin can also ADD a new listing right here (full form:
+        // photo, pricing tiers, country/city) — published under his name.
+        val adminAdd = goldBtn(Lang.t("admin_add_listing"))
+        adminAdd.setOnClickListener { showRaw(addListingView(), "account") }
+        modListings.addView(adminAdd)
         val allListings = Store.all("listings")
         if (allListings.isEmpty()) modListings.addView(tv(Lang.t("no_listings"), 12f))
         for (l in allListings.reversed()) {
@@ -2120,6 +2418,16 @@ class MainActivity : AppCompatActivity() {
         c.addView(tv(
             o.optInt("qty").toString() + " × " + money(o.optDouble("unitPrice")) + " = " + money(o.optDouble("total")) +
                 "\n" + Lang.t("commission") + " " + money(o.optDouble("commission")), 13f))
+        // Full buyer details (the admin sees them BEFORE the seller does).
+        val details = StringBuilder()
+        if (o.optString("buyerPhone").isNotEmpty()) details.append("\n" + Lang.t("field_phone") + ": " + o.optString("buyerPhone"))
+        val dm = o.optString("deliveryMethod")
+        if (dm.isNotEmpty()) details.append("\n" + Lang.t("delivery_method") + " " +
+            Lang.t(if (dm == "ship") "delivery_ship" else "delivery_pickup"))
+        if (o.optString("buyerAddress").isNotEmpty()) details.append("\n" + Lang.t("field_address") + ": " + o.optString("buyerAddress"))
+        if (details.isNotEmpty()) {
+            c.addView(tv(Lang.t("buyer_details") + details.toString(), 12f))
+        }
         fun cancelBtn(): Button {
             val b = darkBtn(Lang.t("btn_cancel_order"))
             b.setOnClickListener {
@@ -2131,31 +2439,129 @@ class MainActivity : AppCompatActivity() {
             }
             return b
         }
-        when (o.optString("status")) {
-            "HELD" -> {
-                c.addView(tv(Lang.t("status_held"), 13f, true, Color.parseColor("#C0392B")))
-                c.addView(cancelBtn())
+        fun deleteBtn(): Button {
+            val b = darkBtn(Lang.t("btn_delete_order"))
+            b.setOnClickListener {
+                AlertDialog.Builder(this)
+                    .setTitle(Lang.t("btn_delete_order"))
+                    .setMessage(Lang.t("confirm_delete_order"))
+                    .setPositiveButton(Lang.t("btn_delete")) { _, _ ->
+                        Store.remove("orders", o.optString("id"))
+                        toast(Lang.t("deleted_msg"))
+                        showTab("account")
+                    }
+                    .setNegativeButton(Lang.t("btn_cancel"), null)
+                    .show()
             }
-            "AWAITING" -> {
-                c.addView(tv(Lang.t("status_awaiting"), 13f, true, Color.parseColor("#B9770E")))
-                val confirm = goldBtn(Lang.t("admin_confirm"))
-                confirm.setOnClickListener {
-                    // ONLY this admin action releases the order to the seller
-                    // and unlocks contact for both sides.
-                    Store.update("orders", o.optString("id")) { it.put("status", "RELEASED") }
-                    Store.notify(o.optString("sellerEmail"),
-                        Lang.t("n_order_released") + " " + o.optString("title"))
+            return b
+        }
+        fun releaseOrder() {
+            // ONLY this admin action releases the order to the seller and
+            // unlocks contact for both sides.
+            Store.update("orders", o.optString("id")) { it.put("status", "RELEASED") }
+            Store.notify(o.optString("sellerEmail"),
+                Lang.t("n_order_released") + " " + o.optString("title"))
+            Store.notify(o.optString("buyerEmail"),
+                Lang.t("n_order_confirmed") + " " + o.optString("title"))
+            pushSystemNotification("PALLET PRO", Lang.t("admin_confirmed_msg"))
+            toast(Lang.t("admin_confirmed_msg"))
+            showTab("account")
+        }
+        when (o.optString("status")) {
+            "PENDING_ADMIN", "HELD" -> {
+                // Stage 1: MY acceptance comes first. On accept, the buyer
+                // gets the payment notification (payment account + the
+                // exact commission) — the seller still sees nothing.
+                c.addView(tv(Lang.t("status_pending_admin"), 13f, true, Color.parseColor("#C0392B")))
+                val accept = goldBtn(Lang.t("admin_accept"))
+                accept.setOnClickListener {
+                    Store.update("orders", o.optString("id")) { it.put("status", "PAYMENT_REQUESTED") }
+                    val methods = Store.all("payment_methods").filter { it.optBoolean("active", true) }
+                    val m0 = methods.firstOrNull()
+                    val payInfo = if (m0 == null) Lang.t("no_payment_methods") else {
+                        val typeLbl = pmTypeLabel(m0.optString("type"))
+                        (if (typeLbl.isEmpty()) "" else typeLbl + " — ") + m0.optString("name") +
+                            "\n" + m0.optString("details") + "\n" + m0.optString("instructions")
+                    }
                     Store.notify(o.optString("buyerEmail"),
-                        Lang.t("n_order_confirmed") + " " + o.optString("title"))
-                    pushSystemNotification("PALLET PRO", Lang.t("admin_confirmed_msg"))
-                    toast(Lang.t("admin_confirmed_msg"))
+                        Lang.t("n_payment_request") + " " + o.optString("title") + "\n" +
+                            Lang.t("commission") + " " + money(o.optDouble("commission")) + "\n" + payInfo)
+                    pushSystemNotification("PALLET PRO", Lang.t("n_payment_request") + " " + o.optString("title"))
+                    toast(Lang.t("saved_msg"))
                     showTab("account")
                 }
-                c.addView(confirm)
+                c.addView(accept)
                 c.addView(cancelBtn())
+                c.addView(deleteBtn())
             }
-            "CANCELLED" -> c.addView(tv(Lang.t("status_cancelled"), 13f, true, Color.parseColor("#C0392B")))
-            else -> c.addView(tv(Lang.t("status_released"), 13f, true, Color.parseColor("#1E8449")))
+            "PAYMENT_REQUESTED" -> {
+                c.addView(tv(Lang.t("status_payment_requested"), 13f, true, Color.parseColor("#B9770E")))
+                if (o.optString("adminComment").isNotEmpty()) {
+                    c.addView(tv(Lang.t("admin_comment_lbl") + " " + o.optString("adminComment"), 12f))
+                }
+                c.addView(cancelBtn())
+                c.addView(deleteBtn())
+            }
+            "PROOF_SUBMITTED", "AWAITING" -> {
+                // Stage 3: review the buyer's payment proof (screenshot +
+                // numbers). AWAITING is the legacy "transfer sent" state.
+                c.addView(tv(Lang.t("status_proof_review"), 13f, true, Color.parseColor("#B9770E")))
+                if (o.optString("proofTxn").isNotEmpty()) {
+                    c.addView(tv(Lang.t("proof_details"), 13f, true))
+                    c.addView(tv(Lang.t("proof_txn") + ": " + o.optString("proofTxn"), 12f))
+                    c.addView(tv(Lang.t("proof_payer") + ": " + o.optString("proofPayer"), 12f))
+                    c.addView(tv(Lang.t("proof_from") + ": " + o.optString("proofFrom"), 12f))
+                }
+                if (o.optString("proofImage").isNotEmpty()) {
+                    val shot = ImageView(this).apply {
+                        layoutParams = LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT, dp(220))
+                    }
+                    loadInto(shot, o.optString("proofImage"))
+                    c.addView(shot)
+                }
+                val confirm = goldBtn(Lang.t("admin_accept_release"))
+                confirm.setOnClickListener { releaseOrder() }
+                c.addView(confirm)
+                val reject = darkBtn(Lang.t("admin_reject_comment"))
+                reject.setOnClickListener {
+                    val commentIn = EditText(this).apply {
+                        hint = Lang.t("reject_comment_hint")
+                        setTextColor(Color.parseColor("#1D1710"))
+                        setHintTextColor(Color.parseColor("#8A7B63"))
+                        setPadding(dp(12), dp(10), dp(12), dp(10))
+                    }
+                    AlertDialog.Builder(this)
+                        .setTitle(Lang.t("admin_reject_comment"))
+                        .setView(commentIn)
+                        .setPositiveButton(Lang.t("admin_reject_comment")) { _, _ ->
+                            val comment = commentIn.text.toString().trim()
+                            // Back to PAYMENT_REQUESTED: the buyer sees my
+                            // comment and can re-submit a corrected proof.
+                            Store.update("orders", o.optString("id")) {
+                                it.put("status", "PAYMENT_REQUESTED")
+                                it.put("adminComment", comment)
+                            }
+                            Store.notify(o.optString("buyerEmail"),
+                                Lang.t("n_proof_rejected") + " " + comment + " — " + o.optString("title"))
+                            toast(Lang.t("saved_msg"))
+                            showTab("account")
+                        }
+                        .setNegativeButton(Lang.t("btn_cancel"), null)
+                        .show()
+                }
+                c.addView(reject)
+                c.addView(cancelBtn())
+                c.addView(deleteBtn())
+            }
+            "CANCELLED" -> {
+                c.addView(tv(Lang.t("status_cancelled"), 13f, true, Color.parseColor("#C0392B")))
+                c.addView(deleteBtn())
+            }
+            else -> {
+                c.addView(tv(Lang.t("status_released"), 13f, true, Color.parseColor("#1E8449")))
+                c.addView(deleteBtn())
+            }
         }
         return c
     }
@@ -2170,13 +2576,18 @@ class MainActivity : AppCompatActivity() {
         val priceIn = input(Lang.t("field_price"), numeric = true).apply { setText(l.optDouble("price").toString()) }; c.addView(priceIn)
         val qtyIn = input(Lang.t("field_qty"), numeric = true).apply { setText(l.optInt("qty").toString()) }; c.addView(qtyIn)
         val cityIn = input(Lang.t("field_city")).apply { setText(l.optString("city")) }; c.addView(cityIn)
+        // CHANGE PHOTO: camera / file picker, prefilled with the current
+        // photo. Saving only replaces the image when a new one was picked.
+        c.addView(editPhotoRow(l.optString("image")))
         val save = goldBtn(Lang.t("btn_save"))
         save.setOnClickListener {
+            val newImage = editImageRef
             Store.update("listings", id) {
                 it.put("title", titleIn.text.toString().trim())
                 it.put("price", priceIn.text.toString().toDoubleOrNull() ?: l.optDouble("price"))
                 it.put("qty", qtyIn.text.toString().toIntOrNull() ?: l.optInt("qty"))
                 it.put("city", cityIn.text.toString().trim())
+                if (newImage.isNotEmpty()) it.put("image", newImage)
             }
             toast(Lang.t("saved_msg"))
             showTab("account")
