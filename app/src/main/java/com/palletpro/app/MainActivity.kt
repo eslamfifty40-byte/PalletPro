@@ -445,6 +445,12 @@ class MainActivity : AppCompatActivity() {
                     .put("qty", q).put("unitPrice", unit).put("total", total)
                     .put("commission", total * ApiConfig.COMMISSION_RATE)
                     .put("status", "HELD"))
+                // Owner email (amounts allowed — owner only): new order held.
+                Mailer.notifyOwner(
+                    "PALLET PRO — New order (HELD)",
+                    "Listing: ${l.optString("title")}\nBuyer: ${Store.sessionName} ($me)\n" +
+                        "Qty: $q × ${money(unit)} = ${money(total)}\n" +
+                        "Commission (10%): ${money(total * ApiConfig.COMMISSION_RATE)}")
                 toast(Lang.t("order_created"))
                 showTab("account")
             }
@@ -575,6 +581,11 @@ class MainActivity : AppCompatActivity() {
             Store.add("listings", o)
             // Broadcast: a NEW listing notifies ALL clients
             Store.notify("ALL", Lang.t("n_new_listing") + " " + title)
+            // Owner email: new listing posted.
+            Mailer.notifyOwner(
+                "PALLET PRO — New listing posted",
+                "Title: $title\nSeller: ${Store.sessionName} (${Store.sessionEmail})\n" +
+                    "City: ${o.optString("city")} · Stock: ${o.optInt("qty")} · From: ${money(bestPrice(o))}")
             pushSystemNotification("PALLET PRO", Lang.t("n_new_listing") + " " + title)
             toast(Lang.t("published"))
             showTab("market")
@@ -631,6 +642,11 @@ class MainActivity : AppCompatActivity() {
                 .put("city", cityIn.text.toString().trim())
                 .put("targetPrice", targetIn.text.toString().toDoubleOrNull() ?: 0.0)
                 .put("image", formImageRef))
+            // Owner email: new buy request posted.
+            Mailer.notifyOwner(
+                "PALLET PRO — New buy request",
+                "Type: ${spinnerType(typeSp)}\nBy: ${Store.sessionName} (${Store.sessionEmail})\n" +
+                    "Qty: ${qtyIn.text} · City: ${cityIn.text} · Target: ${money(targetIn.text.toString().toDoubleOrNull() ?: 0.0)}")
             toast(Lang.t("request_published"))
             showTab("requests")
         }
@@ -684,6 +700,13 @@ class MainActivity : AppCompatActivity() {
                             .put("qty", of.optInt("qty")).put("unitPrice", of.optDouble("price"))
                             .put("total", total).put("commission", total * ApiConfig.COMMISSION_RATE)
                             .put("status", "HELD"))
+                        // Owner email (amounts allowed — owner only): deal/order held.
+                        Mailer.notifyOwner(
+                            "PALLET PRO — New deal from accepted offer (HELD)",
+                            "Listing: ${typeLabel(r.optString("type"))} — ${r.optString("city")}\n" +
+                                "Buyer: ${Store.sessionName} ($me)\nSeller: ${of.optString("offererName")} (${of.optString("offererEmail")})\n" +
+                                "Qty: ${of.optInt("qty")} × ${money(of.optDouble("price"))} = ${money(total)}\n" +
+                                "Commission (10%): ${money(total * ApiConfig.COMMISSION_RATE)}")
                         toast(Lang.t("deal_created"))
                         showTab("account")
                     }
@@ -708,6 +731,12 @@ class MainActivity : AppCompatActivity() {
                     .put("price", p).put("qty", qtyIn.text.toString().toIntOrNull() ?: 0)
                     .put("message", msgIn.text.toString().trim()))
                 Store.notify(r.optString("ownerEmail"), Lang.t("n_offer"))
+                // Owner email: new offer on a buy request.
+                Mailer.notifyOwner(
+                    "PALLET PRO — New offer on a buy request",
+                    "Request: ${typeLabel(r.optString("type"))} — ${r.optString("city")} (by ${r.optString("ownerName")})\n" +
+                        "Offer by: ${Store.sessionName} ($me)\n" +
+                        "Price: ${money(p)} × ${qtyIn.text}")
                 toast(Lang.t("offer_sent"))
                 showTab("requests")
             }
@@ -1084,6 +1113,15 @@ class MainActivity : AppCompatActivity() {
                 sent.setOnClickListener {
                     Store.update("orders", o.optString("id")) { it.put("status", "AWAITING") }
                     Store.notify("ADMIN", Lang.t("n_admin_payment") + " " + o.optString("title"))
+                    // Owner email (amounts allowed — owner only): buyer says the
+                    // transfer was sent; awaiting admin confirmation of receipt.
+                    Mailer.notifyOwner(
+                        "PALLET PRO — Transfer sent, awaiting your confirmation",
+                        "Order: ${o.optString("title")}\n" +
+                            "Buyer: ${o.optString("buyerName")} (${o.optString("buyerEmail")})\n" +
+                            "Seller: ${o.optString("sellerName")} (${o.optString("sellerEmail")})\n" +
+                            "Qty: ${o.optInt("qty")} × ${money(o.optDouble("unitPrice"))} = ${money(o.optDouble("total"))}\n" +
+                            "Commission to confirm (10%): ${money(o.optDouble("commission"))}")
                     toast(Lang.t("sent_msg"))
                     showTab("account")
                 }
@@ -1108,6 +1146,8 @@ class MainActivity : AppCompatActivity() {
     private fun adminPanel(): View {
         val col = column()
         col.addView(tv(Lang.t("admin_panel"), 19f, true, Color.parseColor("#E8B923")))
+        // Read-only: the mailbox that receives owner notifications + sends codes.
+        col.addView(tv(Lang.t("admin_mailbox") + " " + ApiConfig.OWNER_NOTIFICATION_EMAIL, 12f))
 
         // --- payment methods CRUD (stored encrypted; buyer sees active ones) ---
         val pm = card()

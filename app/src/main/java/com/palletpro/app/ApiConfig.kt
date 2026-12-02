@@ -33,13 +33,27 @@ object ApiConfig {
 
     // ---------- Email (OTP) delivery ----------
     /**
-     * TODO (owner): put the app's sending Gmail address in [SMTP_USER] and its
-     * Google **App Password** in [SMTP_PASS] to deliver verification/reset
-     * codes by real email. While these are empty, [Mailer] runs in TEST MODE:
-     * the code is shown inside the app's sign-up/reset flow only.
+     * The app's official Gmail mailbox — used BOTH as the sending account
+     * ([SMTP_USER] / [MAIL_FROM]) for verification/reset codes AND as the
+     * owner's notification inbox ([OWNER_NOTIFICATION_EMAIL]): every
+     * important event (new order, transfer awaiting confirmation, new offer,
+     * new buy request, new listing) is emailed here immediately.
+     *
+     * TODO (owner): put this mailbox's Google **App Password** in [SMTP_PASS]
+     * to activate real email delivery. While [SMTP_PASS] is empty, [Mailer]
+     * runs in TEST MODE: codes are shown inside the app's sign-up/reset flow
+     * only, and owner-notification emails silently no-op.
      */
     const val SMTP_HOST = "smtp.gmail.com"
     const val SMTP_PORT = 587
-    const val SMTP_USER = ""
+    const val SMTP_USER = "palletpro.france@gmail.com"
+
+    /** "From" address on every email the app sends. */
+    const val MAIL_FROM = "palletpro.france@gmail.com"
+
+    /** OWNER: replace with the Google App Password of [SMTP_USER]. */
     const val SMTP_PASS = ""
+
+    /** Owner inbox: all important app events are emailed to this address. */
+    const val OWNER_NOTIFICATION_EMAIL = "palletpro.france@gmail.com"
 }
