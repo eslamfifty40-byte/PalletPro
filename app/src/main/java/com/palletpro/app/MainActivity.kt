@@ -363,21 +363,30 @@ class MainActivity : AppCompatActivity() {
 
     /**
      * Wraps a password [field] in a row with an eye toggle button at the
-     * START side of the field (framework-only, no new dependencies): the
-     * eye is added FIRST in the horizontal row, so in the RTL Arabic
-     * layout it lands on the RIGHT of the field and in LTR languages on
-     * the LEFT — always the start side, as the owner asked. Tapping the
-     * eye switches the field between masked dots
+     * END side of the field (framework-only, no new dependencies): the
+     * eye is added LAST in the horizontal row, so in the RTL Arabic
+     * layout it lands on the LEFT of the field and in LTR languages on
+     * the RIGHT — always the end side, uniformly on every screen, as the
+     * owner specified (this deliberately reverses the v1.0.6 start-side
+     * placement). The row also pins its OWN layout direction from the UI
+     * language, so the placement cannot be flipped by any ancestor. Tapping
+     * the eye switches the field between masked dots
      * (PasswordTransformationMethod) and plain text
      * (HideReturnsTransformationMethod), preserving the cursor position
      * and the field's own styling — the eye button lights up gold while
      * the password is visible. Used by EVERY password field in the app
-     * (sign-in, sign-up, reset, change-password, admin, mail setup).
+     * (sign-in, sign-up, reset, change-password, admin, mail setup,
+     * admin unlock).
      */
     private fun passwordRow(field: EditText): View {
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
+            // Pin the row's direction to the UI language itself so the
+            // eye's END-side placement is identical on every screen,
+            // independent of the surrounding hierarchy.
+            layoutDirection = if (Lang.code == "ar")
+                View.LAYOUT_DIRECTION_RTL else View.LAYOUT_DIRECTION_LTR
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
         }
@@ -395,7 +404,7 @@ class MainActivity : AppCompatActivity() {
                 setStroke(dp(1), Color.parseColor("#C99700"))
             }
             layoutParams = LinearLayout.LayoutParams(dp(50), dp(46))
-                .apply { setMargins(0, dp(4), 0, dp(8)); marginEnd = dp(6) }
+                .apply { setMargins(0, dp(4), 0, dp(8)); marginStart = dp(6) }
             setOnClickListener {
                 shown = !shown
                 val selStart = field.selectionStart
@@ -412,9 +421,9 @@ class MainActivity : AppCompatActivity() {
                     selStart.coerceIn(0, len), selEnd.coerceIn(0, len))
             }
         }
-        // Eye FIRST (start side), then the field — in both directions.
-        row.addView(eye)
+        // Field FIRST, eye LAST (end side) — in both directions.
         row.addView(field)
+        row.addView(eye)
         return row
     }
 
@@ -1752,16 +1761,21 @@ class MainActivity : AppCompatActivity() {
      * «الدخول بالجيميل» flow: a 6-digit verification code is sent by REAL
      * email to the chosen Gmail (Mailer), then gmailVerifyView collects
      * it. Real email only: without a configured sending mailbox the flow
-     * refuses honestly and creates nothing. The admin Gmail is excluded
-     * here: the admin always signs in with his password (attemptSignIn
-     * checks those credentials FIRST).
+     * refuses honestly and creates nothing. EXCEPTION (v1.0.7): the admin
+     * Gmail routes to the dedicated admin unlock view (adminUnlockView),
+     * where the owner enters his admin password — the old toast-only dead
+     * end is gone.
      */
     private fun startGmailCodeSignIn(email: String) {
         if (!email.contains("@") || !email.contains(".")) {
             toast(Lang.t("invalid_gmail")); return
         }
         if (email == ApiConfig.OWNER_NOTIFICATION_EMAIL) {
-            toast(Lang.t("admin_use_password")); return
+            // Admin picked via Gmail: hint toast, then straight to the
+            // admin unlock screen (password field + «دخول الأدمن»).
+            toast(Lang.t("admin_use_password"))
+            showRaw(adminUnlockView())
+            return
         }
         if (!requireMailConfigured()) return
         val code = (100000..999999).random().toString()
@@ -1771,6 +1785,46 @@ class MainActivity : AppCompatActivity() {
             .put("attempts", 0).toString()
         sendCodeOrReport(email, code)
         showRaw(gmailVerifyView())
+    }
+
+    /**
+     * ADMIN UNLOCK (v1.0.7): reached when the owner picks/types his admin
+     * Gmail in the Gmail flow. Shows the admin email, ONE password field
+     * (with the standard eye toggle) and a gold «دخول الأدمن» button.
+     * The password is checked with Store.verifyAdminPassword — the same
+     * check (incl. the owner-directed hash migration) as the top sign-in
+     * form — and a correct password opens the admin session + panel
+     * exactly like that form. A wrong password shows a clear error and
+     * STAYS here. Back returns to the sign-in (account) tab.
+     */
+    private fun adminUnlockView(): View {
+        val col = column()
+        val back = darkBtn("← " + Lang.t("tab_account")); back.setOnClickListener { showTab("account") }
+        col.addView(back)
+        val c = card()
+        c.addView(tv(Lang.t("admin_unlock_title"), 18f, true))
+        c.addView(tv(ApiConfig.OWNER_NOTIFICATION_EMAIL, 14f, true, Color.parseColor("#8A6800")))
+        c.addView(tv(Lang.t("admin_use_password"), 13f))
+        val pwIn = input(Lang.t("field_password")).apply {
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or
+                android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+        }
+        c.addView(passwordRow(pwIn))
+        val btn = goldBtn(Lang.t("btn_admin_login"))
+        btn.setOnClickListener {
+            if (!Store.verifyAdminPassword(pwIn.text.toString())) {
+                toast(Lang.t("invalid_admin_pw")); return@setOnClickListener
+            }
+            Store.sessionEmail = ApiConfig.OWNER_NOTIFICATION_EMAIL
+            Store.sessionName = Lang.t("founder_name")
+            Store.sessionRole = "admin"
+            Store.rememberAccount(ApiConfig.OWNER_NOTIFICATION_EMAIL)
+            toast(Lang.t("welcome"))
+            showTab("account")
+        }
+        c.addView(btn)
+        col.addView(c)
+        return scrollOf(col)
     }
 
     private fun gmailVerifyView(): View {
