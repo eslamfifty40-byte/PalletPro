@@ -384,12 +384,16 @@ class MainActivity : AppCompatActivity() {
     private var profileOrigRef: String = ""
 
     /** ONE place that renders the edit-profile photo area from
-     *  [profileImageRef] (v1.0.16): a photo ref shows the photo AND
-     *  the «✕ حذف الصورة» button; an empty ref shows the
-     *  initial-letter placeholder (the same fallback the account
-     *  header uses) and hides the button. Called when the dialog
-     *  opens, on every pick and on every remove, so the preview, the
-     *  placeholder and the button can never disagree. */
+     *  [profileImageRef] (v1.0.16): a photo ref shows the photo; an
+     *  empty ref shows the initial-letter placeholder (the same
+     *  fallback the account header uses). The «✕ حذف الصورة» button is
+     *  ALWAYS rendered directly under the fixed photo frame (owner
+     *  report, v1.0.18: he could not see it when it was hidden/shown
+     *  by state) — ENABLED when a photo exists (saved or new pick),
+     *  greyed + disabled when there is none, so its presence is
+     *  undeniable on every device and dialog height. Called when the
+     *  dialog opens, on every pick and on every remove, so the
+     *  preview, the placeholder and the button can never disagree. */
     private fun refreshProfilePhotoUi() {
         val has = profileImageRef.isNotEmpty()
         if (has) {
@@ -399,7 +403,11 @@ class MainActivity : AppCompatActivity() {
             profilePreview?.visibility = View.GONE
             profileLetter?.visibility = View.VISIBLE
         }
-        profileRemoveBtn?.visibility = if (has) View.VISIBLE else View.GONE
+        profileRemoveBtn?.let {
+            it.visibility = View.VISIBLE
+            it.isEnabled = has
+            it.alpha = if (has) 1f else 0.45f
+        }
     }
 
     private fun applyProfilePhoto(ref: String) {
@@ -907,6 +915,93 @@ class MainActivity : AppCompatActivity() {
         } catch (e: Exception) { /* location is optional */ }
     }
 
+    /** Country of a Geo-table city (the table is France-first; its
+     *  non-French sections are Belgium/Germany/Netherlands/Italy/
+     *  Spain/Egypt). Used by the add-form location fill. */
+    private fun tableCountryForCity(city: String): String = when (city) {
+        "Brussels", "Antwerp", "Ghent", "Liège" -> "Belgium"
+        "Berlin", "Munich", "Hamburg", "Frankfurt", "Cologne", "Düsseldorf", "Stuttgart" -> "Germany"
+        "Amsterdam", "Rotterdam", "Utrecht", "Eindhoven", "The Hague" -> "Netherlands"
+        "Rome", "Milan", "Turin", "Naples", "Bologna" -> "Italy"
+        "Madrid", "Barcelona", "Valencia", "Seville", "Bilbao" -> "Spain"
+        "Cairo", "Alexandria", "Giza", "Mansoura", "Tanta" -> "Egypt"
+        else -> "France"
+    }
+
+    /** «📍 استخدام موقعي الحالي» button for the add-listing /
+     *  add-request forms (owner request): one tap fills the country
+     *  and the city from the device's detected location. */
+    private fun myLocationButton(choice: CountryChoice, countryBtn: Button, cityIn: EditText): Button {
+        val b = darkBtn(Lang.t("use_my_location"))
+        b.setOnClickListener { fillFromMyLocation(choice, countryBtn, cityIn) }
+        return b
+    }
+
+    /**
+     * Fills the form's country + city from the detected location,
+     * reusing the near-me plumbing (last-known fix + Geocoder + the
+     * Geo table). The Geocoder runs with an ENGLISH locale so the
+     * stored names stay canonical — the same names the Geo table and
+     * the city filter use. When no location can be determined
+     * (permission missing, no fix yet), a clear toast says so and
+     * manual entry is left untouched.
+     */
+    private fun fillFromMyLocation(choice: CountryChoice, countryBtn: Button, cityIn: EditText) {
+        if (!hasPerm(Manifest.permission.ACCESS_FINE_LOCATION) &&
+            !hasPerm(Manifest.permission.ACCESS_COARSE_LOCATION)) {
+            toast(Lang.t("location_unavailable"))
+            return
+        }
+        val loc = try {
+            val lm = getSystemService(android.content.Context.LOCATION_SERVICE) as LocationManager
+            listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER)
+                .mapNotNull { prov -> try { lm.getLastKnownLocation(prov) } catch (e: Exception) { null } }
+                .maxByOrNull { it.time }
+        } catch (e: Exception) { null }
+        if (loc == null) {
+            // No cached fix: kick the shared detection for next time
+            // and report honestly now.
+            detectLocation()
+            toast(Lang.t("location_unavailable"))
+            return
+        }
+        Store.userLat = loc.latitude
+        Store.userLon = loc.longitude
+        val near = Geo.nearestCity(loc.latitude, loc.longitude)
+        Thread {
+            var geoCity: String? = null
+            var geoCountry: String? = null
+            try {
+                val g = Geocoder(this, java.util.Locale.ENGLISH)
+                @Suppress("DEPRECATION")
+                val a = g.getFromLocation(loc.latitude, loc.longitude, 1)?.firstOrNull()
+                geoCity = a?.locality ?: a?.subAdminArea
+                geoCountry = a?.countryName
+            } catch (e: Exception) { /* Geo-table fallback below */ }
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                var city = geoCity?.takeIf { it.isNotBlank() }
+                var country = geoCountry?.takeIf { it.isNotBlank() }
+                if (near != null && near.second < 80) {
+                    if (city == null) city = near.first
+                    if (country == null) country = tableCountryForCity(near.first)
+                }
+                if (city == null && Store.userCity.isNotEmpty()) city = Store.userCity
+                if (city == null) {
+                    toast(Lang.t("location_unavailable"))
+                    return@runOnUiThread
+                }
+                cityIn.setText(city)
+                Store.userCity = city
+                if (country != null) {
+                    choice.canonical = country
+                    countryBtn.text = "🌍 " + countryDisplayName(country)
+                }
+                toast(Lang.t("my_city") + " " + city)
+            }
+        }.start()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         Store.init(this)
@@ -952,6 +1047,14 @@ class MainActivity : AppCompatActivity() {
             }
         })
         createNotifChannel()
+        // The city filter is a PER-SESSION choice only (v1.0.18, owner
+        // report): a city picked in a PREVIOUS session stayed persisted
+        // and silently hid every listing outside it (his Paris listing
+        // vanished behind a stale «Reims» filter). Every cold start
+        // (savedInstanceState == null — not a rotation recreation)
+        // therefore begins with NO city filter; the detected location
+        // is used for sorting/distances only, never as a filter.
+        if (savedInstanceState == null) Store.cityFilter = ""
         showTab("home")
         // Keystore failure honesty (v1.0.18, audit item M): if data
         // could not be encrypted, the user is TOLD — data keeps working
@@ -1944,6 +2047,27 @@ class MainActivity : AppCompatActivity() {
         } else filtered.reversed()
     }
 
+    /**
+     * Zero results BECAUSE of the active filters (v1.0.18, owner
+     * report): an honest «لا توجد عروض مطابقة للفلاتر» plus a one-tap
+     * «عرض كل العروض» that clears the city filter AND the scope/country
+     * filter (back to the default near-me view, which filters nothing)
+     * — a filter must never silently swallow the whole board.
+     */
+    private fun noFilterResultsView(tab: String): View {
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        box.addView(tv(Lang.t("no_results_filtered"), 14f, false, Color.WHITE))
+        val b = goldBtn(Lang.t("show_all_listings"))
+        b.setOnClickListener {
+            Store.cityFilter = ""
+            Store.scopeCountry = ""
+            Store.locationScope = "near"
+            showTab(tab)
+        }
+        box.addView(b)
+        return box
+    }
+
     /** «يبعد عنك ≈ X كم» line for a card — null (hidden) when the user's
      *  location or the item's coordinates are unknown. */
     private fun distanceLine(city: String, country: String): String? {
@@ -2002,8 +2126,18 @@ class MainActivity : AppCompatActivity() {
         // Store.marketPrices source the admin panel edits).
         col.addView(marketPricesCard())
         col.addView(locationSelectorView("market"))
-        val listings = orderForDisplay(Store.all("listings"))
-        if (listings.isEmpty()) col.addView(tv(Lang.t("no_listings"), 14f, false, Color.WHITE))
+        // Listings render DIRECTLY under the scope/country card.
+        val allListings = Store.all("listings")
+        val listings = orderForDisplay(allListings)
+        if (listings.isEmpty()) {
+            if (allListings.isEmpty()) {
+                col.addView(tv(Lang.t("no_listings"), 14f, false, Color.WHITE))
+            } else {
+                // Listings EXIST but the active filters hide them all:
+                // say so, and offer the one-tap way out (v1.0.18).
+                col.addView(noFilterResultsView("market"))
+            }
+        }
         listings.forEach { col.addView(listingCard(it)) }
         return scrollOf(col)
     }
@@ -2291,10 +2425,17 @@ class MainActivity : AppCompatActivity() {
 
         val qtyIn = input(Lang.t("field_qty"), numeric = true); c.addView(qtyIn)
         // Field order (v1.0.11, owner): «الدولة» FIRST, «المدينة» directly under it.
-        c.addView(tv(Lang.t("field_country"), 14f, true))
+        // Seller location (owner request, v1.0.18): the «📍 استخدام
+        // موقعي الحالي» button sits ABOVE the country/city fields and
+        // fills both from the detected location; the city is REQUIRED
+        // (validated in the publish handler below).
         val countryChoice = CountryChoice()
-        c.addView(countryField(countryChoice))
-        val cityIn = input(Lang.t("field_city")); c.addView(cityIn)
+        val countryBtn = countryField(countryChoice) as Button
+        val cityIn = input(Lang.t("field_city"))
+        c.addView(myLocationButton(countryChoice, countryBtn, cityIn))
+        c.addView(tv(Lang.t("field_country"), 14f, true))
+        c.addView(countryBtn)
+        c.addView(cityIn)
         val descIn = input(Lang.t("field_desc")); c.addView(descIn)
         c.addView(photoRow())
 
@@ -2311,6 +2452,13 @@ class MainActivity : AppCompatActivity() {
                 }
             }
             val piecePrice = priceIn.text.toString().toDoubleOrNull() ?: 0.0
+            // CITY IS REQUIRED (owner request, v1.0.18): a listing
+            // without the seller's city breaks the near-me sorting and
+            // the France city filter for everyone else.
+            if (cityIn.text.toString().trim().isEmpty()) {
+                toast(Lang.t("city_required"))
+                return@setOnClickListener
+            }
             if (title.isEmpty() || (isTiers && tiers.isEmpty()) || (!isTiers && piecePrice <= 0)) {
                 toast(Lang.t("field_title") + " / " + Lang.t("field_price"))
                 return@setOnClickListener
@@ -2357,8 +2505,15 @@ class MainActivity : AppCompatActivity() {
             col.addView(tv(Lang.t("need_signin"), 13f, false, Color.parseColor("#F5D67B")))
         }
         col.addView(locationSelectorView("requests"))
-        val reqs = orderForDisplay(Store.all("requests"))
-        if (reqs.isEmpty()) col.addView(tv(Lang.t("no_requests"), 14f, false, Color.WHITE))
+        val allRequests = Store.all("requests")
+        val reqs = orderForDisplay(allRequests)
+        if (reqs.isEmpty()) {
+            if (allRequests.isEmpty()) {
+                col.addView(tv(Lang.t("no_requests"), 14f, false, Color.WHITE))
+            } else {
+                col.addView(noFilterResultsView("requests"))
+            }
+        }
         reqs.forEach { r ->
             val c = card()
             c.addView(tv(typeLabel(r.optString("type")), 16f, true))
@@ -2386,14 +2541,27 @@ class MainActivity : AppCompatActivity() {
         val typeSp = typeSpinner(); c.addView(typeSp)
         val qtyIn = input(Lang.t("order_qty"), numeric = true); c.addView(qtyIn)
         // Field order (v1.0.11, owner): «الدولة» FIRST, «المدينة» directly under it.
-        c.addView(tv(Lang.t("field_country"), 14f, true))
+        // Same seller-location block as the add-listing form
+        // (v1.0.18): «📍 استخدام موقعي الحالي» above the fields, and
+        // the city is REQUIRED (validated in the publish handler).
         val countryChoice = CountryChoice()
-        c.addView(countryField(countryChoice))
-        val cityIn = input(Lang.t("field_city")); c.addView(cityIn)
+        val countryBtn = countryField(countryChoice) as Button
+        val cityIn = input(Lang.t("field_city"))
+        c.addView(myLocationButton(countryChoice, countryBtn, cityIn))
+        c.addView(tv(Lang.t("field_country"), 14f, true))
+        c.addView(countryBtn)
+        c.addView(cityIn)
         val targetIn = input(Lang.t("req_target"), numeric = true); c.addView(targetIn)
         c.addView(photoRow())
         val pub = goldBtn(Lang.t("publish_request"))
         pub.setOnClickListener {
+            // CITY IS REQUIRED (owner request, v1.0.18) — same rule as
+            // listings: a request without a city breaks near-me
+            // sorting and the France city filter.
+            if (cityIn.text.toString().trim().isEmpty()) {
+                toast(Lang.t("city_required"))
+                return@setOnClickListener
+            }
             Store.add("requests", JSONObject()
                 .put("ownerEmail", Store.sessionEmail).put("ownerName", Store.sessionName ?: "")
                 .put("type", spinnerType(typeSp))

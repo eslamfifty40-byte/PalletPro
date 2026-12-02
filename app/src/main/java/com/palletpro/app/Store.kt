@@ -184,6 +184,33 @@ object Store {
         synchronized(memFallback) { memFallback.remove(key) }
     }
 
+    // ---------- decrypted-plaintext cache (v1.0.18, tab-lag fix) ----------
+    // Tab renders re-read the same collections and secrets over and
+    // over (listings/users/orders/notifications, the session, the
+    // admins list — several times per card), and EVERY read used to be
+    // a full AES-GCM decrypt with an Android Keystore round-trip: the
+    // dominant cost of tab switching on the owner's device («التنقل
+    // بين الايقونات تقيل جدا»). Decrypted plaintext is now cached per
+    // key for the process lifetime, and EVERY write path (putArr,
+    // putSecret, setSession, signOut) updates or evicts the entry in
+    // the same call, so the cache can never go stale inside the
+    // process. SAFETY: a FAILED decrypt is never cached — the v1.0.17
+    // failed-read protection is untouched (failures still mark the
+    // key, return empty and refuse writes) — and the cache only ever
+    // holds what the encrypted store already held.
+    private val plainCache = mutableMapOf<String, String>()
+
+    private fun cacheGet(key: String): String? =
+        synchronized(plainCache) { plainCache[key] }
+
+    private fun cachePut(key: String, plain: String) {
+        synchronized(plainCache) { plainCache[key] = plain }
+    }
+
+    private fun cacheRemove(key: String) {
+        synchronized(plainCache) { plainCache.remove(key) }
+    }
+
     // ---------- generic JSON collection helpers (ENCRYPTED at rest) ----------
     // SECURITY (v1.0.7 audit): there is NO plaintext fallback ON DISK.
     // Values are only ever persisted as AES-GCM ciphertext; if encryption
@@ -193,15 +220,21 @@ object Store {
         memGet(key)?.let { plain ->
             return try { JSONArray(plain) } catch (e: Exception) { JSONArray() }
         }
+        cacheGet(key)?.let { plain ->
+            return try { JSONArray(plain) } catch (e: Exception) { JSONArray() }
+        }
         val raw = prefs.getString(key, null) ?: return JSONArray() // missing = empty, fine
         val plain = SecureStore.decrypt(raw)
         if (plain == null) {
-            // Present but UNDECRYPTABLE: a failure, not emptiness.
+            // Present but UNDECRYPTABLE: a failure, not emptiness —
+            // and NEVER cached (see the cache note above).
             markReadFailed(key)
             return JSONArray()
         }
         return try {
-            JSONArray(plain)
+            val arr = JSONArray(plain)
+            cachePut(key, plain)
+            arr
         } catch (e: Exception) {
             markReadFailed(key)
             JSONArray()
@@ -212,27 +245,33 @@ object Store {
         // Never overwrite data whose read failed with (possibly empty)
         // replacement content — the stored ciphertext stays intact.
         if (readFailed(key)) return
-        val stored = encryptOrFallback(key, arr.toString()) ?: return
+        val plain = arr.toString()
+        val stored = encryptOrFallback(key, plain) ?: return
         prefs.edit().putString(key, stored).apply()
+        cachePut(key, plain)
     }
 
     private fun getSecret(key: String): String? {
         memGet(key)?.let { return it }
+        cacheGet(key)?.let { return it }
         val raw = prefs.getString(key, null) ?: return null // missing
         val v = SecureStore.decrypt(raw)
-        if (v == null) markReadFailed(key) // present but undecryptable
+        if (v == null) markReadFailed(key) // present but undecryptable — never cached
+        else cachePut(key, v)
         return v
     }
 
     private fun putSecret(key: String, v: String?) {
         if (v == null) {
             memRemove(key)
+            cacheRemove(key)
             prefs.edit().remove(key).apply(); return
         }
         // Same rule as collections: never overwrite an unreadable value.
         if (readFailed(key)) return
         val stored = encryptOrFallback(key, v) ?: return
         prefs.edit().putString(key, stored).apply()
+        cachePut(key, v)
     }
 
     // ---------- encrypted per-user ID sets (v1.0.18, audit item O) ----------
@@ -593,12 +632,16 @@ object Store {
         fun putOne(key: String, v: String?) {
             if (v == null) {
                 memRemove(key)
+                cacheRemove(key)
                 e.remove(key)
                 return
             }
             if (readFailed(key)) return
             val enc = encryptOrFallback(key, v)
-            if (enc != null) e.putString(key, enc)
+            if (enc != null) {
+                e.putString(key, enc)
+                cachePut(key, v)
+            }
         }
         putOne("session_email", email)
         putOne("session_name", name)
@@ -691,7 +734,10 @@ object Store {
         // item K): a pending code must never survive a sign-out and be
         // completable by whoever picks the phone up next.
         for (k in listOf("session_email", "session_name", "session_role",
-            "pending_flow", "admin_recovery")) memRemove(k)
+            "pending_flow", "admin_recovery")) {
+            memRemove(k)
+            cacheRemove(k)
+        }
         prefs.edit().remove("session_email").remove("session_name").remove("session_role")
             .remove("pending_flow").remove("admin_recovery").apply()
     }
