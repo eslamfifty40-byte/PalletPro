@@ -3113,6 +3113,41 @@ class MainActivity : AppCompatActivity() {
         actRow.addView(outBtn)
         actions.addView(actRow)
         col.addView(actions)
+
+        // BIG «🔑 تغيير كلمة السر» on its OWN row at the VERY BOTTOM —
+        // ADMIN sessions only (v1.0.15, owner request): the row above
+        // deliberately carries no compact 🔑 for admins (only 🔄/🚪, as
+        // in the owner's screenshot), so admins get the change-password
+        // action here instead — full-width, alone, same fixed height
+        // and the same dark/gold icon-above-label look as actBtn.
+        // Password target by session: PRIMARY admin -> THE admin
+        // password (showAdminChangePasswordDialog — same store and
+        // validation as the panel's admin-password card); co-admin ->
+        // his OWN account password (showChangePasswordDialog).
+        if (isAdminSession()) {
+            val pwCard = card()
+            val bigPwBtn = Button(this).apply {
+                text = "🔑\n" + Lang.t("change_pw_user"); textSize = 13f
+                setTextColor(Color.parseColor("#F5D67B"))
+                background = GradientDrawable().apply {
+                    setColor(Color.parseColor("#2A2118")); cornerRadius = dp(10).toFloat()
+                }
+                setPadding(dp(6), dp(8), dp(6), dp(8))
+                maxLines = 2
+                ellipsize = android.text.TextUtils.TruncateAt.END
+                gravity = Gravity.CENTER
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, dp(64))
+                    .apply { setMargins(dp(3), dp(2), dp(3), dp(2)) }
+            }
+            bigPwBtn.setOnClickListener {
+                if (!isAdminSession()) return@setOnClickListener
+                if (isPrimaryAdminSession()) showAdminChangePasswordDialog()
+                else showChangePasswordDialog()
+            }
+            pwCard.addView(bigPwBtn)
+            col.addView(pwCard)
+        }
         return scrollOf(col)
     }
 
@@ -3234,6 +3269,57 @@ class MainActivity : AppCompatActivity() {
                 if (newIn.text.toString().length < 6) return@setOnClickListener
                 Store.setUserPassword(me, saltedHash(newIn.text.toString()))
                 toast(Lang.t("pw_updated"))
+                dialog.dismiss()
+                showTab("account")
+            }
+        }
+        dialog.show()
+    }
+
+    /**
+     * ADMIN change-password DIALOG (v1.0.15): opened from the BIG
+     * full-width «🔑 تغيير كلمة السر» button at the very bottom of the
+     * ADMIN account view. PRIMARY admin only — it changes THE admin
+     * password with exactly the panel card's store and validation
+     * (Store.checkAdminPassword to verify the current password, a
+     * salted hash into Store.adminPwHash, new password ≥ 6 chars,
+     * «invalid_admin_pw» / «pw_changed» toasts). Co-admins never reach
+     * this dialog: their big button opens showChangePasswordDialog()
+     * (their OWN account password) instead. A failed attempt keeps
+     * the dialog open, same as the user dialog.
+     */
+    private fun showAdminChangePasswordDialog() {
+        if (!isPrimaryAdminSession()) return
+        val oldIn = input(Lang.t("field_old_pw")).apply {
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or
+                android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+        }
+        val newIn = input(Lang.t("field_new_pw")).apply {
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or
+                android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+        }
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(22), dp(12), dp(22), dp(6))
+            addView(passwordRow(oldIn))
+            addView(passwordRow(newIn))
+        }
+        val dialog = AlertDialog.Builder(this)
+            .setTitle(Lang.t("change_pw"))
+            .setView(box)
+            .setPositiveButton(Lang.t("btn_save"), null)
+            .setNegativeButton(Lang.t("btn_cancel"), null)
+            .create()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                if (!isPrimaryAdminSession()) return@setOnClickListener
+                if (!Store.checkAdminPassword(oldIn.text.toString())) {
+                    toast(Lang.t("invalid_admin_pw")); return@setOnClickListener
+                }
+                val np = newIn.text.toString()
+                if (np.length < 6) return@setOnClickListener
+                Store.adminPwHash = saltedHash(np)
+                toast(Lang.t("pw_changed"))
                 dialog.dismiss()
                 showTab("account")
             }
