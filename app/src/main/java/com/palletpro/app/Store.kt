@@ -65,7 +65,7 @@ object Store {
     @Volatile
     private var initialized = false
 
-    private val collections = listOf("users", "listings", "orders", "requests", "offers", "notifications", "payment_methods")
+    private val collections = listOf("users", "listings", "orders", "requests", "offers", "notifications", "payment_methods", "messages")
 
     fun init(ctx: Context) {
         if (initialized) return
@@ -380,6 +380,36 @@ object Store {
         val read = (prefs.getStringSet("read_$email", emptySet()) ?: emptySet()).toMutableSet()
         notificationsFor(email).forEach { read.add(it.optString("id")) }
         prefs.edit().putStringSet("read_$email", read).apply()
+    }
+
+    // ---------- per-order chat (buyer <-> seller) ----------
+    /**
+     * Chat messages live in the encrypted "messages" collection, one
+     * thread per order (orderId). The thread is only ever BUILT for
+     * RELEASED orders and only for the order's own buyer/seller (see
+     * MainActivity.chatView) — before release there is no thread and no
+     * contact channel at all. Read state is a per-user set of message
+     * ids (same pattern as notification read state — ids only).
+     */
+    fun messagesFor(orderId: String): List<JSONObject> =
+        all("messages").filter { it.optString("orderId") == orderId }
+            .sortedBy { it.optLong("ts") }
+
+    /** Messages in [orderId]'s thread from the OTHER party that [email]
+     *  has not opened the thread since. */
+    fun chatUnreadCount(email: String?, orderId: String): Int {
+        if (email == null) return 0
+        val read = prefs.getStringSet("chat_read_$email", emptySet()) ?: emptySet()
+        return messagesFor(orderId).count {
+            it.optString("senderEmail") != email && it.optString("id") !in read
+        }
+    }
+
+    fun markChatRead(email: String?, orderId: String) {
+        if (email == null) return
+        val read = (prefs.getStringSet("chat_read_$email", emptySet()) ?: emptySet()).toMutableSet()
+        messagesFor(orderId).forEach { read.add(it.optString("id")) }
+        prefs.edit().putStringSet("chat_read_$email", read).apply()
     }
 
     // ---------- seed data (user's own pallet photos, real France price ranges) ----------

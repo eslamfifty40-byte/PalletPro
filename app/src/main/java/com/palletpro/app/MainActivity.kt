@@ -2118,6 +2118,7 @@ class MainActivity : AppCompatActivity() {
                 c.addView(tv(Lang.t("status_released"), 13f, true, Color.parseColor("#1E8449")))
                 if (mine) {
                     c.addView(tv(Lang.t("contact_seller") + " " + o.optString("sellerName") + " (" + o.optString("sellerEmail") + ")", 13f, true))
+                    c.addView(chatButton(o))
                 } else {
                     c.addView(tv(Lang.t("contact_buyer") + " " + o.optString("buyerName") + " (" + o.optString("buyerEmail") + ")", 13f, true))
                     if (o.optString("buyerPhone").isNotEmpty()) {
@@ -2131,6 +2132,7 @@ class MainActivity : AppCompatActivity() {
                     if (dm == "ship" && o.optString("buyerAddress").isNotEmpty()) {
                         c.addView(tv(Lang.t("field_address") + ": " + o.optString("buyerAddress"), 13f))
                     }
+                    c.addView(chatButton(o))
                 }
             }
             status == "CANCELLED" -> {
@@ -2223,6 +2225,133 @@ class MainActivity : AppCompatActivity() {
             else -> c.addView(tv(Lang.t("contact_locked"), 12f))
         }
         return c
+    }
+
+    /**
+     * Chat entry point on a RELEASED order card: opens this order's
+     * buyer<->seller thread, with my unread count in the label. The
+     * button is only ever added on released orders — before release
+     * there is no thread and no contact channel at all.
+     */
+    private fun chatButton(o: JSONObject): View {
+        val me = Store.sessionEmail
+        val iAmBuyer = o.optString("buyerEmail") == me
+        val unread = Store.chatUnreadCount(me, o.optString("id"))
+        val b = goldBtn(Lang.t(if (iAmBuyer) "chat_with_seller" else "chat_with_buyer") +
+            if (unread > 0) " ($unread)" else "")
+        b.setOnClickListener { showRaw(chatView(o.optString("id"))) }
+        return b
+    }
+
+    /**
+     * PER-ORDER CHAT (v1.0.8): the buyer<->seller conversation attached
+     * to ONE order. It unlocks ONLY when the order reaches RELEASED
+     * (the admin confirmed the commission payment) — for any other
+     * status, or for anyone who is not this order's buyer or seller,
+     * this view refuses to build and falls back to the account tab, so
+     * before release there is no thread, no contact channel and no
+     * identity leak. Messages are plain text (enough to exchange phone
+     * numbers, as the owner described), stored in the encrypted
+     * "messages" collection. Opening the thread marks the other party's
+     * messages read for me; sending stores the message, notifies the
+     * other party in-app and attempts a system notification.
+     */
+    private fun chatView(orderId: String): View {
+        val o = Store.find("orders", orderId) ?: return accountView()
+        val me = Store.sessionEmail ?: return accountView()
+        val iAmBuyer = o.optString("buyerEmail") == me
+        val iAmSeller = o.optString("sellerEmail") == me
+        if (o.optString("status") != "RELEASED" || (!iAmBuyer && !iAmSeller)) return accountView()
+        val otherEmail = if (iAmBuyer) o.optString("sellerEmail") else o.optString("buyerEmail")
+        val otherName = if (iAmBuyer) o.optString("sellerName") else o.optString("buyerName")
+
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+        }
+        val head = card()
+        head.addView(tv(Lang.t("chat_title") + " — " + o.optString("title"), 16f, true))
+        head.addView(tv(
+            (if (iAmBuyer) Lang.t("seller") else Lang.t("buyer")) + ": " + otherName, 13f))
+        root.addView(head)
+
+        // ---- message bubbles: mine pushed to the END side, theirs to
+        // the START side; sender name + time on every bubble. ----
+        val msgsCol = column()
+        val msgs = Store.messagesFor(orderId)
+        if (msgs.isEmpty()) {
+            msgsCol.addView(tv(Lang.t("chat_empty"), 13f, false, Color.parseColor("#F5D67B")))
+        }
+        val timeFmt = java.text.SimpleDateFormat("dd/MM HH:mm")
+        for (m in msgs) {
+            val own = m.optString("senderEmail") == me
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+                    .apply { setMargins(dp(10), dp(3), dp(10), dp(3)) }
+            }
+            val bubble = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                background = GradientDrawable().apply {
+                    setColor(Color.parseColor(if (own) "#F5D67B" else "#FFF9EE"))
+                    cornerRadius = dp(12).toFloat()
+                }
+                setPadding(dp(10), dp(6), dp(10), dp(6))
+            }
+            bubble.addView(tv(m.optString("senderName"), 11f, true, Color.parseColor("#8A6800")))
+            bubble.addView(tv(m.optString("text"), 14f))
+            bubble.addView(tv(timeFmt.format(java.util.Date(m.optLong("ts"))),
+                10f, false, Color.parseColor("#8A7B63")))
+            val bubbleLp = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 3f)
+            val spacerLp = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            if (own) {
+                row.addView(View(this), spacerLp)
+                row.addView(bubble, bubbleLp)
+            } else {
+                row.addView(bubble, bubbleLp)
+                row.addView(View(this), spacerLp)
+            }
+            msgsCol.addView(row)
+        }
+        val scroll = ScrollView(this).apply {
+            addView(msgsCol)
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
+        }
+        root.addView(scroll)
+        scroll.post { scroll.fullScroll(View.FOCUS_DOWN) }
+
+        // ---- input row: message field + send button ----
+        val inputRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(10), dp(6), dp(10), dp(10))
+        }
+        val msgIn = input(Lang.t("chat_hint"))
+        msgIn.layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            .apply { setMargins(0, dp(4), dp(6), dp(4)) }
+        inputRow.addView(msgIn)
+        val send = goldBtn(Lang.t("btn_send_msg"))
+        send.setOnClickListener {
+            val text = msgIn.text.toString().trim()
+            if (text.isEmpty()) return@setOnClickListener
+            Store.add("messages", JSONObject()
+                .put("orderId", orderId)
+                .put("senderEmail", me)
+                .put("senderName", Store.sessionName ?: "")
+                .put("text", text))
+            Store.notify(otherEmail, Lang.t("n_chat_message") + " " + o.optString("title"))
+            pushSystemNotification("PALLET PRO", Lang.t("n_chat_message") + " " + o.optString("title"))
+            showRaw(chatView(orderId))
+        }
+        inputRow.addView(send)
+        root.addView(inputRow)
+
+        // Opening the thread reads everything the other party sent me.
+        Store.markChatRead(me, orderId)
+        return root
     }
 
     // ---------------- admin (owner) panel ----------------
@@ -2637,12 +2766,14 @@ class MainActivity : AppCompatActivity() {
         }
         fun releaseOrder() {
             // ONLY this admin action releases the order to the seller and
-            // unlocks contact for both sides.
+            // unlocks contact for both sides. At this exact moment BOTH
+            // parties are told the payment is confirmed and that they
+            // can now contact each other (the per-order chat opens too).
             Store.update("orders", o.optString("id")) { it.put("status", "RELEASED") }
             Store.notify(o.optString("sellerEmail"),
-                Lang.t("n_order_released") + " " + o.optString("title"))
+                Lang.t("n_payment_confirmed_seller") + " — " + o.optString("title"))
             Store.notify(o.optString("buyerEmail"),
-                Lang.t("n_order_confirmed") + " " + o.optString("title"))
+                Lang.t("n_payment_confirmed_buyer") + " — " + o.optString("title"))
             pushSystemNotification("PALLET PRO", Lang.t("admin_confirmed_msg"))
             toast(Lang.t("admin_confirmed_msg"))
             showTab("account")
@@ -2723,7 +2854,8 @@ class MainActivity : AppCompatActivity() {
                                 it.put("adminComment", comment)
                             }
                             Store.notify(o.optString("buyerEmail"),
-                                Lang.t("n_proof_rejected") + " " + comment + " — " + o.optString("title"))
+                                Lang.t("n_proof_rejected") + " " + comment + " · " +
+                                    Lang.t("n_proof_rejected_retry") + " — " + o.optString("title"))
                             toast(Lang.t("saved_msg"))
                             showTab("account")
                         }
