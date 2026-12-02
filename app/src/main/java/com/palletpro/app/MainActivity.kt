@@ -2017,7 +2017,7 @@ class MainActivity : AppCompatActivity() {
         // Change password (buyer/trader accounts; admin has his own in the panel).
         if (Store.sessionRole != "admin") {
             val pwc = card()
-            pwc.addView(tv(Lang.t("change_pw"), 15f, true))
+            pwc.addView(tv(Lang.t("change_pw_user"), 15f, true))
             val oldIn = input(Lang.t("field_old_pw")).apply {
                 inputType = android.text.InputType.TYPE_CLASS_TEXT or
                     android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
@@ -2027,7 +2027,7 @@ class MainActivity : AppCompatActivity() {
                     android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
             }
             pwc.addView(passwordRow(oldIn)); pwc.addView(passwordRow(newIn))
-            val b = goldBtn(Lang.t("change_pw"))
+            val b = goldBtn(Lang.t("change_pw_user"))
             b.setOnClickListener {
                 val stored = Store.findUser(me)?.optString("pwHash") ?: ""
                 if (stored.isNotEmpty() && stored != sha256Hex(oldIn.text.toString())) {
@@ -2055,7 +2055,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         // ADMIN (owner): payment methods, password change, all-orders dashboard.
-        if (Store.sessionRole == "admin") {
+        if (isAdminSession()) {
             col.addView(adminPanel())
         }
 
@@ -2204,7 +2204,25 @@ class MainActivity : AppCompatActivity() {
         else -> ""
     }
 
+    /**
+     * Single source of truth for ADMIN-ONLY UI and actions (v1.0.7
+     * security fix): an admin session exists ONLY after the verified
+     * admin sign-in paths (top form / Gmail unlock view), which set
+     * sessionRole = "admin" together with the owner Gmail. Buyer and
+     * trader sessions can never satisfy this check. Every admin-only
+     * element is rendered only when this is true, admin views hard-return
+     * empty otherwise, and admin mutation handlers re-check it before
+     * acting (defense in depth).
+     */
+    private fun isAdminSession(): Boolean =
+        Store.sessionRole == "admin" &&
+            Store.sessionEmail == ApiConfig.OWNER_NOTIFICATION_EMAIL
+
     private fun adminPanel(): View {
+        // Hard gate: a non-admin session gets NOTHING from this panel —
+        // no profits, no admin password change, no mail setup, no payment
+        // methods, no deals, no content management.
+        if (!isAdminSession()) return column()
         val col = column()
         col.addView(tv(Lang.t("admin_panel"), 19f, true, Color.parseColor("#E8B923")))
         // Read-only: the mailbox that receives owner notifications + sends codes.
@@ -2246,6 +2264,7 @@ class MainActivity : AppCompatActivity() {
         pwTop.addView(passwordRow(newPwInTop))
         val savePwBtn = goldBtn(Lang.t("btn_save_new_pw"))
         savePwBtn.setOnClickListener {
+            if (!isAdminSession()) return@setOnClickListener
             if (!Store.checkAdminPassword(curPwIn.text.toString())) {
                 toast(Lang.t("invalid_admin_pw")); return@setOnClickListener
             }
@@ -2282,6 +2301,7 @@ class MainActivity : AppCompatActivity() {
         mailCard.addView(passwordRow(mailPwIn))
         val saveMail = goldBtn(Lang.t("btn_save_mail"))
         saveMail.setOnClickListener {
+            if (!isAdminSession()) return@setOnClickListener
             val u = mailUserIn.text.toString().trim().lowercase()
             if (u.contains("@")) Store.mailUser = u
             val p = mailPwIn.text.toString().trim()
@@ -2292,6 +2312,7 @@ class MainActivity : AppCompatActivity() {
         mailCard.addView(saveMail)
         val testMail = darkBtn(Lang.t("btn_test_mail"))
         testMail.setOnClickListener {
+            if (!isAdminSession()) return@setOnClickListener
             // Save first (same rules as the save button) so the test uses
             // exactly what the admin just typed.
             val u = mailUserIn.text.toString().trim().lowercase()
@@ -2327,11 +2348,13 @@ class MainActivity : AppCompatActivity() {
             val btns = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
             val tog = darkBtn(if (active) Lang.t("pm_deactivate") else Lang.t("pm_activate"))
             tog.setOnClickListener {
+                if (!isAdminSession()) return@setOnClickListener
                 Store.update("payment_methods", m.optString("id")) { it.put("active", !active) }
                 showTab("account")
             }
             val del = darkBtn(Lang.t("pm_delete"))
             del.setOnClickListener {
+                if (!isAdminSession()) return@setOnClickListener
                 Store.remove("payment_methods", m.optString("id"))
                 showTab("account")
             }
@@ -2362,6 +2385,7 @@ class MainActivity : AppCompatActivity() {
         val pmInstr = input(Lang.t("pm_instructions")); pm.addView(pmInstr)
         val pmAdd = goldBtn(Lang.t("pm_add"))
         pmAdd.setOnClickListener {
+            if (!isAdminSession()) return@setOnClickListener
             if (pmName.text.toString().trim().isEmpty()) return@setOnClickListener
             val type = when (pmTypeGroup.checkedRadioButtonId) {
                 pmRbTransfer.id -> "transfer"
@@ -2417,7 +2441,7 @@ class MainActivity : AppCompatActivity() {
         // The admin can also ADD a new listing right here (full form:
         // photo, pricing tiers, country/city) — published under his name.
         val adminAdd = goldBtn(Lang.t("admin_add_listing"))
-        adminAdd.setOnClickListener { showRaw(addListingView(), "account") }
+        adminAdd.setOnClickListener { if (isAdminSession()) showRaw(addListingView(), "account") }
         modListings.addView(adminAdd)
         val allListings = Store.all("listings")
         if (allListings.isEmpty()) modListings.addView(tv(Lang.t("no_listings"), 12f))
@@ -2428,9 +2452,10 @@ class MainActivity : AppCompatActivity() {
                     money(l.optDouble("price")) + " · " + l.optString("city"), 12f))
             val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
             val editB = darkBtn(Lang.t("btn_edit"))
-            editB.setOnClickListener { showRaw(adminEditListingView(l.optString("id")), "account") }
+            editB.setOnClickListener { if (isAdminSession()) showRaw(adminEditListingView(l.optString("id")), "account") }
             val delB = darkBtn(Lang.t("btn_delete"))
             delB.setOnClickListener {
+                if (!isAdminSession()) return@setOnClickListener
                 Store.remove("listings", l.optString("id"))
                 toast(Lang.t("deleted_msg")); showTab("account")
             }
@@ -2450,9 +2475,10 @@ class MainActivity : AppCompatActivity() {
                     Lang.t("req_target") + " " + money(r.optDouble("targetPrice")), 12f))
             val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
             val editB = darkBtn(Lang.t("btn_edit"))
-            editB.setOnClickListener { showRaw(adminEditRequestView(r.optString("id")), "account") }
+            editB.setOnClickListener { if (isAdminSession()) showRaw(adminEditRequestView(r.optString("id")), "account") }
             val delB = darkBtn(Lang.t("btn_delete"))
             delB.setOnClickListener {
+                if (!isAdminSession()) return@setOnClickListener
                 Store.remove("requests", r.optString("id"))
                 toast(Lang.t("deleted_msg")); showTab("account")
             }
@@ -2464,6 +2490,9 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun adminOrderCard(o: JSONObject): View {
+        // Admin-only card (buyer/seller emails + commission): never built
+        // for a non-admin session.
+        if (!isAdminSession()) return column()
         val c = card()
         c.addView(tv(o.optString("title"), 15f, true))
         c.addView(tv(Lang.t("buyer") + ": " + o.optString("buyerName") + " (" + o.optString("buyerEmail") + ")", 12f))
@@ -2622,6 +2651,7 @@ class MainActivity : AppCompatActivity() {
 
     // ---------------- admin edit screens (listings / buy requests) ----------------
     private fun adminEditListingView(id: String): View {
+        if (!isAdminSession()) return accountView()
         val l = Store.find("listings", id) ?: return accountView()
         val col = column()
         val c = card()
@@ -2652,6 +2682,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun adminEditRequestView(id: String): View {
+        if (!isAdminSession()) return accountView()
         val r = Store.find("requests", id) ?: return accountView()
         val col = column()
         val c = card()
