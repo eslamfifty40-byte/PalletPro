@@ -21,7 +21,7 @@ object Lang {
 
     private val ar = mapOf(
         "tab_home" to "الرئيسية", "tab_market" to "السوق", "tab_requests" to "طلبات الشراء",
-        "tab_notifs" to "الإشعارات", "tab_account" to "حسابي", "back" to "رجوع",
+        "tab_notifs" to "الإشعارات", "tab_account" to "حسابي", "tab_developer" to "المطور", "back" to "رجوع",
         "company" to "شركة أحمد حمدان للبليتات الخشب — فرنسا",
         "founder_name" to "أحمد حمدان محمد موسى شعيب",
         "founder_title" to "رجل أعمال مصري في فرنسا، وصاحب شركة متخصصة في البليتات الخشب",
@@ -153,7 +153,7 @@ object Lang {
 
     private val en = mapOf(
         "tab_home" to "Home", "tab_market" to "Market", "tab_requests" to "Buy requests",
-        "tab_notifs" to "Notifications", "tab_account" to "Account", "back" to "Back",
+        "tab_notifs" to "Notifications", "tab_account" to "Account", "tab_developer" to "Developer", "back" to "Back",
         "company" to "Ahmed Hamdan Wooden Pallets Co. — France",
         "founder_name" to "Ahmed Hamdan Mohamed Moussa Shoaib",
         "founder_title" to "Egyptian businessman in France, owner of a wooden pallet company",
@@ -285,7 +285,7 @@ object Lang {
 
     private val fr = mapOf(
         "tab_home" to "Accueil", "tab_market" to "Marché", "tab_requests" to "Demandes",
-        "tab_notifs" to "Notifications", "tab_account" to "Compte", "back" to "Retour",
+        "tab_notifs" to "Notifications", "tab_account" to "Compte", "tab_developer" to "Développeur", "back" to "Retour",
         "company" to "Société Ahmed Hamdan — Palettes en bois, France",
         "founder_name" to "Ahmed Hamdan Mohamed Moussa Shoaib",
         "founder_title" to "Homme d'affaires égyptien en France, propriétaire d'une société de palettes en bois",
@@ -417,7 +417,7 @@ object Lang {
 
     private val it = mapOf(
         "tab_home" to "Home", "tab_market" to "Mercato", "tab_requests" to "Richieste",
-        "tab_notifs" to "Notifiche", "tab_account" to "Account", "back" to "Indietro",
+        "tab_notifs" to "Notifiche", "tab_account" to "Account", "tab_developer" to "Sviluppatore", "back" to "Indietro",
         "company" to "Ahmed Hamdan — Pallet in legno, Francia",
         "founder_name" to "Ahmed Hamdan Mohamed Moussa Shoaib",
         "founder_title" to "Imprenditore egiziano in Francia, proprietario di un'azienda di pallet in legno",
@@ -549,7 +549,7 @@ object Lang {
 
     private val es = mapOf(
         "tab_home" to "Inicio", "tab_market" to "Mercado", "tab_requests" to "Solicitudes de compra",
-        "tab_notifs" to "Notificaciones", "tab_account" to "Mi cuenta", "back" to "Atrás",
+        "tab_notifs" to "Notificaciones", "tab_account" to "Mi cuenta", "tab_developer" to "Desarrollador", "back" to "Atrás",
         "company" to "Ahmed Hamdan — Palets de Madera, Francia",
         "founder_name" to "Ahmed Hamdan Mohamed Moussa Shoaib",
         "founder_title" to "Empresario egipcio en Francia, propietario de una empresa de palets de madera",
@@ -681,7 +681,7 @@ object Lang {
 
     private val pt = mapOf(
         "tab_home" to "Início", "tab_market" to "Mercado", "tab_requests" to "Pedidos de compra",
-        "tab_notifs" to "Notificações", "tab_account" to "A minha conta", "back" to "Voltar",
+        "tab_notifs" to "Notificações", "tab_account" to "A minha conta", "tab_developer" to "Desenvolvedor", "back" to "Voltar",
         "company" to "Ahmed Hamdan — Paletes de Madeira, França",
         "founder_name" to "Ahmed Hamdan Mohamed Moussa Shoaib",
         "founder_title" to "Empresário egípcio em França, proprietário de uma empresa de paletes de madeira",
@@ -813,7 +813,7 @@ object Lang {
 
     private val de = mapOf(
         "tab_home" to "Start", "tab_market" to "Markt", "tab_requests" to "Kaufgesuche",
-        "tab_notifs" to "Benachrichtigungen", "tab_account" to "Mein Konto", "back" to "Zurück",
+        "tab_notifs" to "Benachrichtigungen", "tab_account" to "Mein Konto", "tab_developer" to "Entwickler", "back" to "Zurück",
         "company" to "Ahmed Hamdan Holzpaletten — Frankreich",
         "founder_name" to "Ahmed Hamdan Mohamed Moussa Shoaib",
         "founder_title" to "Ägyptischer Geschäftsmann in Frankreich, Inhaber eines Holzpaletten-Unternehmens",
@@ -945,7 +945,7 @@ object Lang {
 
     private val nl = mapOf(
         "tab_home" to "Home", "tab_market" to "Markt", "tab_requests" to "Koopverzoeken",
-        "tab_notifs" to "Meldingen", "tab_account" to "Mijn account", "back" to "Terug",
+        "tab_notifs" to "Meldingen", "tab_account" to "Mijn account", "tab_developer" to "Ontwikkelaar", "back" to "Terug",
         "company" to "Ahmed Hamdan Houten Pallets — Frankrijk",
         "founder_name" to "Ahmed Hamdan Mohamed Moussa Shoaib",
         "founder_title" to "Egyptische zakenman in Frankrijk, eigenaar van een bedrijf in houten pallets",
@@ -1077,7 +1077,7 @@ object Lang {
 
     private val pl = mapOf(
         "tab_home" to "Start", "tab_market" to "Rynek", "tab_requests" to "Zlecenia zakupu",
-        "tab_notifs" to "Powiadomienia", "tab_account" to "Moje konto", "back" to "Wstecz",
+        "tab_notifs" to "Powiadomienia", "tab_account" to "Moje konto", "tab_developer" to "Deweloper", "back" to "Wstecz",
         "company" to "Ahmed Hamdan — Palety Drewniane, Francja",
         "founder_name" to "Ahmed Hamdan Mohamed Moussa Shoaib",
         "founder_title" to "Egipski przedsiębiorca we Francji, właściciel firmy zajmującej się paletami drewnianymi",
@@ -1209,7 +1209,7 @@ object Lang {
 
     private val ro = mapOf(
         "tab_home" to "Acasă", "tab_market" to "Piață", "tab_requests" to "Cereri de cumpărare",
-        "tab_notifs" to "Notificări", "tab_account" to "Contul meu", "back" to "Înapoi",
+        "tab_notifs" to "Notificări", "tab_account" to "Contul meu", "tab_developer" to "Dezvoltator", "back" to "Înapoi",
         "company" to "Ahmed Hamdan — Paleți din Lemn, Franța",
         "founder_name" to "Ahmed Hamdan Mohamed Moussa Shoaib",
         "founder_title" to "Om de afaceri egiptean în Franța, proprietar al unei companii de paleți din lemn",

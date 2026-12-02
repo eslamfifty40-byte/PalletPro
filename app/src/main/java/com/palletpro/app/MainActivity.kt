@@ -1000,6 +1000,7 @@ class MainActivity : AppCompatActivity() {
         // (full contrast on the dark bar — never faded or clipped).
         val tabs = listOf(
             Triple("home", "tab_home", "\uD83C\uDFE0"),        // 🏠 home
+            Triple("developer", "tab_developer", ""),          // WhatsApp «المطور» — action item beside Home, NOT a tab (see branch below)
             Triple("market", "tab_market", "\uD83D\uDED2"),    // 🛒 market/cart (🏪 removed: its glyph bakes in a «24» sign on OPPO/ColorOS)
             Triple("requests", "tab_requests", "\uD83D\uDCCB"), // 📋 buy requests
             Triple("notifs", "tab_notifs", "\uD83D\uDD14"),    // 🔔 notifications
@@ -1011,7 +1012,33 @@ class MainActivity : AppCompatActivity() {
                 orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
                 layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
                 isClickable = true
-                setOnClickListener { showTab(key) }
+                setOnClickListener { if (key == "developer") openWhatsApp() else showTab(key) }
+            }
+            val labelTv = tv(Lang.t(labelKey), 12f, true, Color.parseColor("#E9D9AE")).apply {
+                gravity = Gravity.CENTER
+                // Never clipped: allow a second line for long labels
+                // (e.g. «طلبات الشراء») instead of cutting the text off.
+                maxLines = 2
+                setSingleLine(false)
+                setLineSpacing(0f, 0.95f)
+                setPadding(dp(1), dp(1), dp(1), 0)
+            }
+            if (key == "developer") {
+                // «التواصل بالمطور»: an ACTION item, not a tab — the real
+                // WhatsApp logo (vector asset ic_whatsapp, not an emoji)
+                // opens the developer's WhatsApp chat directly. It is
+                // deliberately NOT registered in navItems, so
+                // updateNavStyles() can never paint it as the selected tab.
+                val waIcon = ImageView(this@MainActivity).apply {
+                    setImageResource(R.drawable.ic_whatsapp)
+                    scaleType = ImageView.ScaleType.FIT_CENTER
+                    layoutParams = LinearLayout.LayoutParams(dp(36), dp(36))
+                    setPadding(dp(3), dp(2), dp(3), dp(2))
+                }
+                wrap.addView(waIcon)
+                wrap.addView(labelTv)
+                bar.addView(wrap)
+                continue
             }
             val iconTv = tv(icon, 29f).apply {
                 gravity = Gravity.CENTER
@@ -1037,15 +1064,6 @@ class MainActivity : AppCompatActivity() {
             } else {
                 wrap.addView(iconTv)
             }
-            val labelTv = tv(Lang.t(labelKey), 12f, true, Color.parseColor("#E9D9AE")).apply {
-                gravity = Gravity.CENTER
-                // Never clipped: allow a second line for long labels
-                // (e.g. «طلبات الشراء») instead of cutting the text off.
-                maxLines = 2
-                setSingleLine(false)
-                setLineSpacing(0f, 0.95f)
-                setPadding(dp(1), dp(1), dp(1), 0)
-            }
             wrap.addView(labelTv)
             navItems[key] = iconTv to labelTv
             bar.addView(wrap)
@@ -1066,6 +1084,21 @@ class MainActivity : AppCompatActivity() {
             // bright gold when active, warm bright cream when not.
             labelTv.setTypeface(labelTv.typeface, Typeface.BOLD)
             labelTv.setTextColor(Color.parseColor(if (active) "#FFC93C" else "#E9D9AE"))
+        }
+    }
+
+    /** «التواصل بالمطور»: opens the developer's WhatsApp chat via his
+     *  wa.me link. WhatsApp handles the link when it is installed; when it
+     *  is absent the system falls back to the browser. Wrapped so it can
+     *  never crash the app: direct intent first, chooser as fallback. */
+    private fun openWhatsApp() {
+        val link = "https://wa.me/201027503464"
+        try {
+            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(link)))
+        } catch (e: Exception) {
+            try {
+                startActivity(Intent.createChooser(Intent(Intent.ACTION_VIEW, Uri.parse(link)), null))
+            } catch (e2: Exception) { /* no handler at all — stay in the app */ }
         }
     }
 
