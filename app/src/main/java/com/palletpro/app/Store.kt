@@ -247,11 +247,82 @@ object Store {
     }
 
     /** Removes a co-admin. The PRIMARY admin can never be removed.
-     *  Takes effect immediately: admin checks consult this list live. */
+     *  Takes effect immediately: admin checks consult this list live.
+     *  Removal also drops any «can add admins» grant, so a later
+     *  re-add starts from the default (grant OFF). */
     fun removeAdminEmail(email: String) {
         val e = email.trim().lowercase()
         if (e == ApiConfig.OWNER_NOTIFICATION_EMAIL) return
         adminEmails = adminEmails - e
+        adminManagers = adminManagers - e
+    }
+
+    /** Co-admins the PRIMARY granted the «يقدر يضيف أدمن» permission
+     *  (canManageAdmins). Encrypted JSON array of emails; default EMPTY
+     *  — a co-admin without the grant sees no trace that any other
+     *  admin exists. */
+    private var adminManagers: List<String>
+        get() {
+            val out = mutableListOf<String>()
+            val raw = getSecret("admin_managers") ?: return out
+            try {
+                val arr = JSONArray(raw)
+                for (i in 0 until arr.length()) {
+                    val e = arr.optString(i).trim().lowercase()
+                    if (e.contains("@") && e !in out) out.add(e)
+                }
+            } catch (e: Exception) { /* keep what parsed */ }
+            return out
+        }
+        set(v) {
+            val clean = v.map { it.trim().lowercase() }
+                .filter { it.contains("@") }.distinct()
+            putSecret("admin_managers", JSONArray(clean).toString())
+        }
+
+    /** Whether [email] may see/use the ADMINS section: the primary
+     *  always; a co-admin only when the primary switched ON his
+     *  «يقدر يضيف أدمن» grant; non-admins never. */
+    fun canManageAdmins(email: String?): Boolean {
+        if (email.isNullOrEmpty()) return false
+        val e = email.trim().lowercase()
+        if (e == ApiConfig.OWNER_NOTIFICATION_EMAIL) return true
+        return isAdminEmail(e) && adminManagers.contains(e)
+    }
+
+    /** Grant/revoke a co-admin's «can add admins» permission. The
+     *  primary's power is inherent (no flag stored for him); only the
+     *  primary's UI calls this. Takes effect on the co-admin's next
+     *  render because every check consults the store live. */
+    fun setCanManageAdmins(email: String, on: Boolean) {
+        val e = email.trim().lowercase()
+        if (e == ApiConfig.OWNER_NOTIFICATION_EMAIL) return
+        adminManagers = if (on) adminManagers + e else adminManagers - e
+    }
+
+    // ---------- market price table (home reference prices) ----------
+    /** Rows of the HOME price table («أسعار سوق البليتات في فرنسا»):
+     *  the "market_prices" collection of {labelKey | label, min, max}.
+     *  Seeded ONCE with the researched France ranges (labels via Lang
+     *  keys, so they render localized in all 10 languages); afterwards
+     *  fully editable from the admin panel by ANY admin — editing a
+     *  seeded row stores its label as free text, new rows are free
+     *  text from the start. The numbers are the editable core. */
+    fun marketPrices(): List<JSONObject> {
+        val rows = all("market_prices")
+        if (rows.isNotEmpty()) return rows
+        val seed = listOf(
+            Triple("price_new", 15.0, 25.0),
+            Triple("price_used1", 10.0, 15.0),
+            Triple("price_used2", 5.0, 10.0),
+            Triple("price_recond", 8.0, 15.0),
+            Triple("price_oneway", 6.0, 6.5)
+        )
+        for ((k, mn, mx) in seed) {
+            add("market_prices", JSONObject()
+                .put("labelKey", k).put("min", mn).put("max", mx))
+        }
+        return all("market_prices")
     }
 
     // ---------- user accounts (password + OTP) ----------
@@ -329,11 +400,31 @@ object Store {
         get() = prefs.getString("city_filter", "") ?: ""
         set(v) { prefs.edit().putString("city_filter", v).apply() }
 
-    /** Persisted LOCATION SCOPE for Market / Buy-requests:
-     *  "near" (📍 Near me — the DEFAULT), "france", "other", "all". */
+    /** Persisted LOCATION SCOPE for Market / Buy-requests: "near"
+     *  (📍 Near me — the DEFAULT), "france", or "all" — where "all" is
+     *  the country-picker scope (see scopeCountry): «🌍 كل الدول» or one
+     *  specific country. A stored "other" from v1.0.5–v1.0.7 (the
+     *  removed «دول أخرى» option) migrates to "all"; unknown values
+     *  fall back to "near". */
     var locationScope: String
-        get() = prefs.getString("location_scope", "near") ?: "near"
+        get() {
+            val v = prefs.getString("location_scope", "near") ?: "near"
+            return when (v) {
+                "near", "france", "all" -> v
+                "other" -> {
+                    prefs.edit().putString("location_scope", "all").apply()
+                    "all"
+                }
+                else -> "near"
+            }
+        }
         set(v) { prefs.edit().putString("location_scope", v).apply() }
+
+    /** Country chosen under the «الكل» scope: the canonical English
+     *  name, or "" for «🌍 كل الدول» (no country filter). */
+    var scopeCountry: String
+        get() = prefs.getString("scope_country", "") ?: ""
+        set(v) { prefs.edit().putString("scope_country", v).apply() }
 
     /** Last detected user location (0.0 = unknown). */
     var userLat: Double
@@ -362,14 +453,29 @@ object Store {
         add("notifications", JSONObject().put("target", target).put("text", text))
     }
 
-    fun notificationsFor(email: String?): List<JSONObject> =
-        all("notifications").filter {
+    fun notificationsFor(email: String?): List<JSONObject> {
+        // Per-user DELETED (dismissed) notifications never show again for
+        // THIS user; broadcast/admin records are shared, so deletion is a
+        // per-user dismissal set (ids only — same pattern as read state),
+        // never a hard delete that would hide them from everyone else.
+        val dismissed = prefs.getStringSet("dismissed_$email", emptySet()) ?: emptySet()
+        return all("notifications").filter {
+            if (it.optString("id") in dismissed) return@filter false
             val tg = it.optString("target")
             // "ADMIN"-targeted notifications are visible only to admin
             // sessions (primary or co-admin — checked against the live
             // admins list, so removal takes effect immediately).
             tg == "ALL" || tg == email || (tg == "ADMIN" && isAdminEmail(sessionEmail))
         }.sortedByDescending { it.optLong("ts") }
+    }
+
+    /** Deletes notifications FOR THIS USER ONLY (see notificationsFor). */
+    fun dismissNotifications(email: String?, ids: Collection<String>) {
+        if (ids.isEmpty()) return
+        val set = (prefs.getStringSet("dismissed_$email", emptySet()) ?: emptySet()).toMutableSet()
+        set.addAll(ids)
+        prefs.edit().putStringSet("dismissed_$email", set).apply()
+    }
 
     fun unreadCount(email: String?): Int {
         val read = prefs.getStringSet("read_$email", emptySet()) ?: emptySet()
@@ -381,6 +487,16 @@ object Store {
         notificationsFor(email).forEach { read.add(it.optString("id")) }
         prefs.edit().putStringSet("read_$email", read).apply()
     }
+
+    // ---------- payment methods ----------
+    /**
+     * THE single source for "which payment methods can a buyer pay to":
+     * the admin panel, the payment-request notification builder and the
+     * buyer's payment block ALL read through here (same collection, same
+     * active filter), so the paths can never diverge.
+     */
+    fun activePaymentMethods(): List<JSONObject> =
+        all("payment_methods").filter { it.optBoolean("active", true) }
 
     // ---------- per-order chat (buyer <-> seller) ----------
     /**

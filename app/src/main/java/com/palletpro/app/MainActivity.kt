@@ -25,6 +25,7 @@ import android.view.ViewGroup
 import android.widget.AdapterView
 import android.widget.ArrayAdapter
 import android.widget.Button
+import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.ImageView
@@ -785,14 +786,18 @@ class MainActivity : AppCompatActivity() {
 
         val prices = card()
         prices.addView(tv(Lang.t("prices_title"), 17f, true))
-        val rows = listOf(
-            "price_new" to "€15 – €25", "price_used1" to "€10 – €15", "price_used2" to "€5 – €10",
-            "price_recond" to "€8 – €15", "price_oneway" to "€6 – €6.50"
-        )
-        for ((k, v) in rows) {
+        // DATA-DRIVEN (v1.0.8): the rows live in the store and are
+        // edited from the admin panel («أسعار السوق») by any admin.
+        // Seeded rows carry a Lang labelKey (localized in all 10
+        // languages); admin-added/edited rows carry a free-text label
+        // shown exactly as typed.
+        for (row in Store.marketPrices()) {
+            val label = row.optString("labelKey").takeIf { it.isNotEmpty() }
+                ?.let { Lang.t(it) } ?: row.optString("label")
             val r = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-            r.addView(tv(Lang.t(k), 14f), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-            r.addView(tv(v, 14f, true, Color.parseColor("#8A6800")))
+            r.addView(tv(label, 14f), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            r.addView(tv("€" + fmtPrice(row.optDouble("min")) + " – €" + fmtPrice(row.optDouble("max")),
+                14f, true, Color.parseColor("#8A6800")))
             prices.addView(r)
         }
         col.addView(prices)
@@ -802,35 +807,154 @@ class MainActivity : AppCompatActivity() {
         return scrollOf(col)
     }
 
+    /** Price-range number format: 15.0 → "15", 6.5 → "6.50". */
+    private fun fmtPrice(v: Double): String =
+        if (v == v.toLong().toDouble()) v.toLong().toString()
+        else String.format(java.util.Locale.US, "%.2f", v)
+
     // ---------------- market ----------------
     private fun typeLabel(key: String): String = Lang.t(key)
 
-    /** Canonical countries (the STORED value is the English name, so
-     *  filtering works the same in every UI language). */
-    private val countryKeys = listOf("France", "Belgium", "Germany", "Netherlands", "Italy", "Spain", "Egypt")
-    private val countryLangKeys = listOf("country_france", "country_belgium", "country_germany",
-        "country_netherlands", "country_italy", "country_spain", "country_egypt")
-
-    /** Country picker for the add-listing / add-request forms: a spinner
-     *  with France PRE-SELECTED, plus a free-text field for any other
-     *  country. Read the result with [countryOf]. */
-    private fun countryFields(): Pair<Spinner, EditText> {
-        val sp = styledSpinner(countryLangKeys.map { Lang.t(it) })
-        sp.setSelection(0) // France prefilled
-        val custom = input(Lang.t("country_custom_hint"))
-        return sp to custom
+    /** UI locale for localized COUNTRY names (the platform's CLDR data
+     *  covers all 10 UI languages). */
+    private fun uiLocale(): java.util.Locale = when (Lang.code) {
+        "fr" -> java.util.Locale("fr")
+        "it" -> java.util.Locale("it")
+        "es" -> java.util.Locale("es")
+        "pt" -> java.util.Locale("pt")
+        "de" -> java.util.Locale("de")
+        "nl" -> java.util.Locale("nl")
+        "pl" -> java.util.Locale("pl")
+        "ro" -> java.util.Locale("ro")
+        "ar" -> java.util.Locale("ar")
+        else -> java.util.Locale.ENGLISH
     }
 
-    private fun countryOf(fields: Pair<Spinner, EditText>): String {
-        val custom = fields.second.text.toString().trim()
-        if (custom.isNotEmpty()) return custom
-        return countryKeys[fields.first.selectedItemPosition.coerceIn(0, countryKeys.size - 1)]
+    /** ALL world countries as (canonical English name, localized
+     *  display name) pairs sorted by the localized name. The CANONICAL
+     *  name is what gets STORED on listings/requests (the convention
+     *  since v1.0.5, so filtering works the same in every UI language);
+     *  display names come from Locale/CLDR — no bundled table. */
+    private fun allCountries(): List<Pair<String, String>> {
+        val ui = uiLocale()
+        val seen = mutableSetOf<String>()
+        val out = mutableListOf<Pair<String, String>>()
+        for (code in java.util.Locale.getISOCountries()) {
+            val loc = java.util.Locale("", code)
+            val canonical = loc.getDisplayCountry(java.util.Locale.ENGLISH)
+            if (canonical.isEmpty() || !seen.add(canonical)) continue
+            val localized = loc.getDisplayCountry(ui).ifEmpty { canonical }
+            out.add(canonical to localized)
+        }
+        return out.sortedBy { it.second.lowercase() }
+    }
+
+    /** Localized display name for a stored canonical country name;
+     *  legacy free-text values (typed in old versions) show as stored. */
+    private fun countryDisplayName(canonical: String): String {
+        if (canonical.isEmpty()) return canonical
+        return allCountries().firstOrNull {
+            it.first.equals(canonical, ignoreCase = true)
+        }?.second ?: canonical
+    }
+
+    /**
+     * The FULL country picker: a searchable, scrollable dialog listing
+     * every country by its localized name. With [includeAll] the first
+     * row is «🌍 كل الدول», which reports "" (no country filter).
+     * [onPick] receives the CANONICAL English name; [onCancel] fires
+     * when the dialog is dismissed without a pick.
+     */
+    private fun openCountryPicker(
+        includeAll: Boolean,
+        onPick: (String) -> Unit,
+        onCancel: () -> Unit = {}
+    ) {
+        val countries = allCountries()
+        var picked = false
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Color.WHITE)
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+        }
+        val search = input(Lang.t("country_search"))
+        box.addView(search)
+        val listView = android.widget.ListView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(380))
+        }
+        box.addView(listView)
+        var filtered: List<Pair<String, String>> = countries
+        fun labels(): List<String> =
+            (if (includeAll) listOf(Lang.t("scope_all_countries")) else emptyList()) +
+                filtered.map { it.second }
+        val adapter = object : ArrayAdapter<String>(
+            this, android.R.layout.simple_list_item_1, mutableListOf<String>()) {
+            override fun getView(pos: Int, convert: View?, parent: ViewGroup): View {
+                val v = super.getView(pos, convert, parent) as TextView
+                v.setTextColor(Color.parseColor("#1D1710"))
+                v.textSize = 15f
+                v.setPadding(dp(10), dp(10), dp(10), dp(10))
+                return v
+            }
+        }
+        adapter.addAll(labels())
+        listView.adapter = adapter
+        val dialog = AlertDialog.Builder(this)
+            .setTitle(Lang.t("field_country"))
+            .setView(box)
+            .setNegativeButton(Lang.t("btn_cancel"), null)
+            .create()
+        listView.setOnItemClickListener { _, _, pos, _ ->
+            picked = true
+            val canonical = if (includeAll) {
+                if (pos == 0) "" else filtered[pos - 1].first
+            } else filtered[pos].first
+            dialog.dismiss()
+            onPick(canonical)
+        }
+        search.addTextChangedListener(object : TextWatcher {
+            override fun afterTextChanged(s: Editable?) {
+                val q = s?.toString()?.trim()?.lowercase() ?: ""
+                filtered = if (q.isEmpty()) countries else countries.filter {
+                    it.second.lowercase().contains(q) || it.first.lowercase().contains(q)
+                }
+                adapter.clear(); adapter.addAll(labels()); adapter.notifyDataSetChanged()
+            }
+            override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, n: Int) {}
+            override fun onTextChanged(s: CharSequence?, a: Int, b: Int, n: Int) {}
+        })
+        dialog.setOnDismissListener { if (!picked) onCancel() }
+        dialog.show()
+    }
+
+    /** Country field state for the add forms (canonical English name,
+     *  France pre-selected — the stored convention). */
+    private class CountryChoice(var canonical: String = "France")
+
+    /** Country field for the add-listing / add-request forms: a button
+     *  showing the chosen country (localized) that opens the FULL
+     *  country list — the same picker as the scope selector. */
+    private fun countryField(choice: CountryChoice): View {
+        val btn = darkBtn("🌍 " + countryDisplayName(choice.canonical))
+        btn.setOnClickListener {
+            openCountryPicker(includeAll = false, onPick = { picked ->
+                choice.canonical = picked
+                btn.text = "🌍 " + countryDisplayName(picked)
+            })
+        }
+        return btn
     }
 
     /**
      * Location controls at the top of Market and Buy-requests:
-     *  - SCOPE selector: 📍 Near me (the DEFAULT) / France / Other
-     *    countries / Everywhere — persisted (Store.locationScope).
+     *  - SCOPE selector with EXACTLY three options (owner's final
+     *    word): 📍 Near me (the DEFAULT) / France / «الكل» — persisted
+     *    (Store.locationScope). «الكل» is the gateway to the FULL
+     *    COUNTRY PICKER: its first row is «🌍 كل الدول» (no filter);
+     *    picking a country filters both tabs to it and the chip under
+     *    the selector shows that country's name (tapping the chip
+     *    reopens the list). There is NO standalone «دول أخرى» option.
      *  - In the France scope only, the city selector (All France or one
      *    city) appears under it.
      * NEAR-ME IS THE DEFAULT VIEW: whenever the user's location is known,
@@ -839,15 +963,24 @@ class MainActivity : AppCompatActivity() {
     private fun locationSelectorView(tab: String): View {
         val box = card()
         box.addView(tv(Lang.t("location_scope"), 14f, true))
-        val scopeKeys = listOf("near", "france", "other", "all")
-        val scopeLabels = listOf(Lang.t("scope_near"), Lang.t("scope_france"),
-            Lang.t("scope_other"), Lang.t("scope_all"))
+        val scopeKeys = listOf("near", "france", "all")
+        // Under «الكل» with a specific country chosen, the third entry
+        // itself shows THAT country's name.
+        val allLabel = if (Store.locationScope == "all" && Store.scopeCountry.isNotEmpty())
+            countryDisplayName(Store.scopeCountry) else Lang.t("scope_all")
+        val scopeLabels = listOf(Lang.t("scope_near"), Lang.t("scope_france"), allLabel)
         val scopeSp = styledSpinner(scopeLabels)
         scopeSp.setSelection(scopeKeys.indexOf(Store.locationScope).coerceAtLeast(0))
         scopeSp.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
             override fun onItemSelected(parent: AdapterView<*>?, v: View?, pos: Int, id: Long) {
                 val chosen = scopeKeys[pos]
-                if (chosen != Store.locationScope) {
+                if (chosen == "all") {
+                    // Entering «الكل» opens the country list; the scope
+                    // changes only on a pick (or «🌍 كل الدول»). Already
+                    // in "all", re-picking happens via the chip below —
+                    // a Spinner does not re-fire for the same position.
+                    if (Store.locationScope != "all") openScopeCountryPicker(tab)
+                } else if (chosen != Store.locationScope) {
                     Store.locationScope = chosen
                     showTab(tab)
                 }
@@ -855,6 +988,17 @@ class MainActivity : AppCompatActivity() {
             override fun onNothingSelected(parent: AdapterView<*>?) {}
         }
         box.addView(scopeSp)
+        if (Store.locationScope == "all") {
+            // The scope CHIP: «🌍 كل الدول» or the chosen country —
+            // tapping it reopens the country list to change country or
+            // return to «كل الدول».
+            val chip = darkBtn(
+                (if (Store.scopeCountry.isEmpty()) Lang.t("scope_all_countries")
+                 else "🌍 " + countryDisplayName(Store.scopeCountry)) +
+                    " — " + Lang.t("change_country"))
+            chip.setOnClickListener { openScopeCountryPicker(tab) }
+            box.addView(chip)
+        }
         if (Store.userCity.isNotEmpty()) {
             box.addView(tv(Lang.t("my_city") + " " + Store.userCity, 12f, false, Color.parseColor("#1E8449")))
         }
@@ -883,12 +1027,27 @@ class MainActivity : AppCompatActivity() {
         return box
     }
 
+    /** Country list behind the «الكل» scope: first row «🌍 كل الدول»
+     *  (no filter); a specific country filters BOTH tabs to it.
+     *  Cancelling leaves the previous scope untouched — the tab simply
+     *  re-renders, which also resets the spinner's visual selection. */
+    private fun openScopeCountryPicker(tab: String) {
+        openCountryPicker(includeAll = true,
+            onPick = { canonical ->
+                Store.locationScope = "all"
+                Store.scopeCountry = canonical
+                showTab(tab)
+            },
+            onCancel = { showTab(tab) })
+    }
+
     /**
      * Applies the LOCATION SCOPE filter, then orders the list:
      *  - "france": only France items (missing country = France), with the
      *    city filter applied inside it;
-     *  - "other": only non-France items;
-     *  - "near" / "all": everything, regardless of country.
+     *  - "all": everything when «🌍 كل الدول» is chosen, otherwise only
+     *    the picked country's items;
+     *  - "near": everything, regardless of country.
      * Whenever the user's location is known the result is sorted
      * NEAREST-FIRST (distance by city, country capital as fallback);
      * without a location, newest first.
@@ -896,7 +1055,14 @@ class MainActivity : AppCompatActivity() {
     private fun orderForDisplay(items: List<JSONObject>): List<JSONObject> {
         var filtered = when (Store.locationScope) {
             "france" -> items.filter { Geo.isFrance(it.optString("country")) }
-            "other" -> items.filter { !Geo.isFrance(it.optString("country")) }
+            "all" -> when {
+                Store.scopeCountry.isEmpty() -> items
+                Geo.isFrance(Store.scopeCountry) ->
+                    items.filter { Geo.isFrance(it.optString("country")) }
+                else -> items.filter {
+                    it.optString("country").equals(Store.scopeCountry, ignoreCase = true)
+                }
+            }
             else -> items
         }
         if (Store.locationScope == "france" && Store.cityFilter.isNotEmpty()) {
@@ -1175,8 +1341,8 @@ class MainActivity : AppCompatActivity() {
         val qtyIn = input(Lang.t("field_qty"), numeric = true); c.addView(qtyIn)
         val cityIn = input(Lang.t("field_city")); c.addView(cityIn)
         c.addView(tv(Lang.t("field_country"), 14f, true))
-        val countryF = countryFields()
-        c.addView(countryF.first); c.addView(countryF.second)
+        val countryChoice = CountryChoice()
+        c.addView(countryField(countryChoice))
         val descIn = input(Lang.t("field_desc")); c.addView(descIn)
         c.addView(photoRow())
 
@@ -1202,7 +1368,7 @@ class MainActivity : AppCompatActivity() {
                 .put("title", title).put("type", spinnerType(typeSp))
                 .put("qty", qtyIn.text.toString().toIntOrNull() ?: 0)
                 .put("city", cityIn.text.toString().trim())
-                .put("country", countryOf(countryF))
+                .put("country", countryChoice.canonical)
                 .put("desc", descIn.text.toString().trim())
                 .put("image", if (formImageRef.isNotEmpty()) formImageRef else "drawable:pallet2")
                 .put("pricingMode", if (isTiers) "tiers" else "piece")
@@ -1267,8 +1433,8 @@ class MainActivity : AppCompatActivity() {
         val qtyIn = input(Lang.t("order_qty"), numeric = true); c.addView(qtyIn)
         val cityIn = input(Lang.t("field_city")); c.addView(cityIn)
         c.addView(tv(Lang.t("field_country"), 14f, true))
-        val countryF = countryFields()
-        c.addView(countryF.first); c.addView(countryF.second)
+        val countryChoice = CountryChoice()
+        c.addView(countryField(countryChoice))
         val targetIn = input(Lang.t("req_target"), numeric = true); c.addView(targetIn)
         c.addView(photoRow())
         val pub = goldBtn(Lang.t("publish_request"))
@@ -1278,7 +1444,7 @@ class MainActivity : AppCompatActivity() {
                 .put("type", spinnerType(typeSp))
                 .put("qty", qtyIn.text.toString().toIntOrNull() ?: 0)
                 .put("city", cityIn.text.toString().trim())
-                .put("country", countryOf(countryF))
+                .put("country", countryChoice.canonical)
                 .put("targetPrice", targetIn.text.toString().toDoubleOrNull() ?: 0.0)
                 .put("image", formImageRef))
             // Owner email: new buy request posted.
@@ -2159,12 +2325,19 @@ class MainActivity : AppCompatActivity() {
                         13f, true, Color.parseColor("#C0392B")))
                 }
                 // The ONLY place a commission amount is ever shown: the
-                // buyer's own payment step for his own order.
+                // buyer's own payment step for his own order. The block
+                // carries the FULL instruction: transfer the exact
+                // commission to the account(s) below, then send the
+                // screenshot + transaction number + the account/wallet
+                // paid from. Methods are read LIVE through the single
+                // Store.activePaymentMethods() helper — the same source
+                // the admin panel and the notification use.
                 c.addView(tv(Lang.t("pay_now_title"), 14f, true, Color.parseColor("#8A6800")))
                 c.addView(tv(
-                    Lang.t("commission") + " " + money(o.optDouble("commission")) + "\n" + Lang.t("commission_rule"),
+                    String.format(Lang.t("pay_instructions_full"), money(o.optDouble("commission"))) +
+                        "\n" + Lang.t("commission_rule"),
                     13f, true, Color.parseColor("#8A6800")))
-                val methods = Store.all("payment_methods").filter { it.optBoolean("active", true) }
+                val methods = Store.activePaymentMethods()
                 if (methods.isEmpty()) {
                     c.addView(tv(Lang.t("no_payment_methods"), 12f))
                 }
@@ -2175,6 +2348,7 @@ class MainActivity : AppCompatActivity() {
                         "• " + head + "\n" + m.optString("details") + "\n" + m.optString("instructions"),
                         12f))
                 }
+                c.addView(tv(Lang.t("pay_instructions_send"), 12f, true, Color.parseColor("#C0392B")))
                 // ---- proof submission form ----
                 c.addView(tv(Lang.t("proof_title"), 15f, true))
                 val txnIn = input(Lang.t("proof_txn")); c.addView(txnIn)
@@ -2364,6 +2538,23 @@ class MainActivity : AppCompatActivity() {
     }
 
     /**
+     * ALL currently active payment methods as one text block (type —
+     * name, details, instructions), read FRESH from the store through
+     * the single Store.activePaymentMethods() helper. Used by the
+     * stage-1 confirmation dialog and the payment-request notification,
+     * so what the admin confirms is exactly what the buyer receives.
+     */
+    private fun payInfoText(): String {
+        val methods = Store.activePaymentMethods()
+        if (methods.isEmpty()) return Lang.t("no_payment_methods")
+        return methods.joinToString("\n—\n") { m ->
+            val typeLbl = pmTypeLabel(m.optString("type"))
+            (if (typeLbl.isEmpty()) "" else typeLbl + " — ") + m.optString("name") +
+                "\n" + m.optString("details") + "\n" + m.optString("instructions")
+        }
+    }
+
+    /**
      * Single source of truth for ADMIN-ONLY UI and actions (v1.0.7
      * security fix + second-admin feature): a session is an admin session
      * when the signed-in email is in the ADMINS LIST (Store.adminEmails —
@@ -2377,15 +2568,27 @@ class MainActivity : AppCompatActivity() {
         Store.sessionEmail != null && Store.isAdminEmail(Store.sessionEmail)
 
     /**
-     * PRIMARY-admin-only: managing the admins list itself, changing THE
-     * admin password, and the sending-mailbox setup are reserved to the
-     * owner account (palletpro.france@gmail.com). Co-admins get the rest
-     * of the panel (profits, deals, payment methods, content) but never
-     * these three sections.
+     * PRIMARY-admin-only: changing THE admin password and the
+     * sending-mailbox setup are reserved to the owner account
+     * (palletpro.france@gmail.com) as account-takeover protections —
+     * co-admins never get them, whatever other grants they hold. The
+     * admins list itself follows its own rule (canManageAdminsSession).
      */
     private fun isPrimaryAdminSession(): Boolean =
         isAdminSession() &&
             Store.sessionEmail == ApiConfig.OWNER_NOTIFICATION_EMAIL
+
+    /**
+     * ADMINS-section access (owner's final model): the PRIMARY admin
+     * always; a co-admin ONLY with the «يقدر يضيف أدمن» grant
+     * (Store.canManageAdmins, default OFF). With the grant OFF, a
+     * co-admin's panel shows no trace that any other admin exists.
+     * Every other panel capability (deals/confirm, content, payment
+     * methods, market prices, notifications) is an OPERATIONAL
+     * permission open to all admins via isAdminSession().
+     */
+    private fun canManageAdminsSession(): Boolean =
+        isAdminSession() && Store.canManageAdmins(Store.sessionEmail)
 
     private fun adminPanel(): View {
         // Hard gate: a non-admin session gets NOTHING from this panel —
@@ -2394,8 +2597,13 @@ class MainActivity : AppCompatActivity() {
         if (!isAdminSession()) return column()
         val col = column()
         col.addView(tv(Lang.t("admin_panel"), 19f, true, Color.parseColor("#E8B923")))
-        // Read-only: the mailbox that receives owner notifications + sends codes.
-        col.addView(tv(Lang.t("admin_mailbox") + " " + ApiConfig.OWNER_NOTIFICATION_EMAIL, 12f))
+        // Read-only: the mailbox that receives owner notifications + sends
+        // codes. Shown ONLY to the primary: the address is the primary's
+        // own identity and belongs to the primary-only mail setup, so a
+        // co-admin's panel carries no trace of it.
+        if (isPrimaryAdminSession()) {
+            col.addView(tv(Lang.t("admin_mailbox") + " " + ApiConfig.OWNER_NOTIFICATION_EMAIL, 12f))
+        }
 
         // --- PROFITS (admin only): collected commissions from completed deals ---
         val allOrdersForProfit = Store.all("orders")
@@ -2509,15 +2717,26 @@ class MainActivity : AppCompatActivity() {
         col.addView(mailCard)
         }
 
-        // --- ADMINS (OWNER-ONLY): the primary admin manages who else
-        // gets a full admin session. The list lives in the encrypted
-        // store (Store.adminEmails), seeded with the primary, and the
-        // primary can never be removed. Co-admins never see this section
-        // (nor the admin-password change above, nor the mail setup). ---
-        if (isPrimaryAdminSession()) {
+        // --- ADMINS: who else gets a full admin session. Access rule
+        // (owner's FINAL model): the PRIMARY admin always; a co-admin
+        // ONLY when the primary granted him «يقدر يضيف أدمن»
+        // (canManageAdmins, default OFF — without it he sees NO trace
+        // of this section, of the «المالك الأساسي» tag, or of any
+        // fellow admin, exactly like a sole admin's panel). Even WITH
+        // the grant: the primary's row is never rendered to a co-admin
+        // (he manages OTHER co-admins only, never himself), and the
+        // grant toggles are visible/changeable ONLY to the primary.
+        // THE admin password and the mail setup above stay primary-only
+        // regardless — account-takeover protections. ---
+        if (canManageAdminsSession()) {
+            val primaryViewer = isPrimaryAdminSession()
+            val myEmail = Store.sessionEmail ?: ""
             val adminsCard = card()
             adminsCard.addView(tv(Lang.t("admins_title"), 18f, true, Color.parseColor("#8A6800")))
             for (a in Store.adminEmails) {
+                val isPrimaryRow = a == ApiConfig.OWNER_NOTIFICATION_EMAIL
+                if (isPrimaryRow && !primaryViewer) continue // primary is INVISIBLE to co-admins
+                val rowBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
                 val row = LinearLayout(this).apply {
                     orientation = LinearLayout.HORIZONTAL
                     gravity = Gravity.CENTER_VERTICAL
@@ -2526,25 +2745,42 @@ class MainActivity : AppCompatActivity() {
                     layoutParams = LinearLayout.LayoutParams(
                         0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
                 })
-                if (a == ApiConfig.OWNER_NOTIFICATION_EMAIL) {
+                if (isPrimaryRow) {
                     row.addView(tv(Lang.t("admin_primary_tag"), 11f, true,
                         Color.parseColor("#8A6800")))
-                } else {
+                } else if (a != myEmail) {
                     val rm = darkBtn("✕")
                     rm.setOnClickListener {
-                        if (!isPrimaryAdminSession()) return@setOnClickListener
+                        if (!canManageAdminsSession()) return@setOnClickListener
+                        if (a == Store.sessionEmail) return@setOnClickListener
                         Store.removeAdminEmail(a)
                         toast(Lang.t("admin_removed"))
                         showTab("account")
                     }
                     row.addView(rm)
                 }
-                adminsCard.addView(row)
+                rowBox.addView(row)
+                if (primaryViewer && !isPrimaryRow) {
+                    // «يقدر يضيف أدمن» grant toggle — ONLY the primary
+                    // ever sees or changes it.
+                    val grant = CheckBox(this).apply {
+                        text = Lang.t("admin_can_manage")
+                        setTextColor(Color.parseColor("#1D1710"))
+                        textSize = 13f
+                        isChecked = Store.canManageAdmins(a)
+                        setOnCheckedChangeListener { _, checked ->
+                            if (!isPrimaryAdminSession()) return@setOnCheckedChangeListener
+                            Store.setCanManageAdmins(a, checked)
+                        }
+                    }
+                    rowBox.addView(grant)
+                }
+                adminsCard.addView(rowBox)
             }
             val newAdminIn = input(Lang.t("field_gmail")); adminsCard.addView(newAdminIn)
             val addAdminBtn = goldBtn(Lang.t("btn_add_admin"))
             addAdminBtn.setOnClickListener {
-                if (!isPrimaryAdminSession()) return@setOnClickListener
+                if (!canManageAdminsSession()) return@setOnClickListener
                 val e = newAdminIn.text.toString().trim().lowercase()
                 if (!e.contains("@") || !e.contains(".")) {
                     toast(Lang.t("invalid_gmail")); return@setOnClickListener
@@ -2559,6 +2795,70 @@ class MainActivity : AppCompatActivity() {
             adminsCard.addView(addAdminBtn)
             col.addView(adminsCard)
         }
+
+        // --- MARKET PRICES (any admin — an OPERATIONAL permission, so
+        // co-admins included): the home screen's reference price table
+        // is data-driven; each row's label + min € + max € is edited
+        // here, rows can be added and deleted. Saving a seeded row
+        // stores its label as the free text shown in the field (what
+        // the admin sees is what gets saved). ---
+        val mpCard = card()
+        mpCard.addView(tv(Lang.t("market_prices_title"), 16f, true, Color.parseColor("#8A6800")))
+        for (row in Store.marketPrices()) {
+            val rid = row.optString("id")
+            val curLabel = row.optString("labelKey").takeIf { it.isNotEmpty() }
+                ?.let { Lang.t(it) } ?: row.optString("label")
+            val labelIn = input(Lang.t("mp_label")).apply { setText(curLabel) }
+            mpCard.addView(labelIn)
+            val minIn = input(Lang.t("mp_min"), numeric = true).apply {
+                setText(fmtPrice(row.optDouble("min"))) }
+            mpCard.addView(minIn)
+            val maxIn = input(Lang.t("mp_max"), numeric = true).apply {
+                setText(fmtPrice(row.optDouble("max"))) }
+            mpCard.addView(maxIn)
+            val mpBtns = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            val mpSave = goldBtn(Lang.t("btn_save"))
+            mpSave.setOnClickListener {
+                if (!isAdminSession()) return@setOnClickListener
+                val lb = labelIn.text.toString().trim()
+                val mn = minIn.text.toString().toDoubleOrNull()
+                val mx = maxIn.text.toString().toDoubleOrNull()
+                if (lb.isEmpty() || mn == null || mx == null) {
+                    toast(Lang.t("err_fields")); return@setOnClickListener
+                }
+                Store.update("market_prices", rid) {
+                    it.put("label", lb).put("labelKey", "").put("min", mn).put("max", mx)
+                }
+                toast(Lang.t("saved_msg")); showTab("account")
+            }
+            mpBtns.addView(mpSave)
+            val mpDel = darkBtn(Lang.t("btn_delete"))
+            mpDel.setOnClickListener {
+                if (!isAdminSession()) return@setOnClickListener
+                Store.remove("market_prices", rid)
+                toast(Lang.t("deleted_msg")); showTab("account")
+            }
+            mpBtns.addView(mpDel)
+            mpCard.addView(mpBtns)
+        }
+        val mpNewLabel = input(Lang.t("mp_label")); mpCard.addView(mpNewLabel)
+        val mpNewMin = input(Lang.t("mp_min"), numeric = true); mpCard.addView(mpNewMin)
+        val mpNewMax = input(Lang.t("mp_max"), numeric = true); mpCard.addView(mpNewMax)
+        val mpAdd = goldBtn(Lang.t("mp_add"))
+        mpAdd.setOnClickListener {
+            if (!isAdminSession()) return@setOnClickListener
+            val lb = mpNewLabel.text.toString().trim()
+            val mn = mpNewMin.text.toString().toDoubleOrNull()
+            val mx = mpNewMax.text.toString().toDoubleOrNull()
+            if (lb.isEmpty() || mn == null || mx == null) {
+                toast(Lang.t("err_fields")); return@setOnClickListener
+            }
+            Store.add("market_prices", JSONObject()
+                .put("label", lb).put("min", mn).put("max", mx))
+            toast(Lang.t("saved_msg")); showTab("account")
+        }
+        mpCard.addView(mpAdd)
+        col.addView(mpCard)
 
         // --- payment methods CRUD (stored encrypted; buyer sees active ones) ---
         val pm = card()
@@ -2786,20 +3086,35 @@ class MainActivity : AppCompatActivity() {
                 c.addView(tv(Lang.t("status_pending_admin"), 13f, true, Color.parseColor("#C0392B")))
                 val accept = goldBtn(Lang.t("admin_accept"))
                 accept.setOnClickListener {
-                    Store.update("orders", o.optString("id")) { it.put("status", "PAYMENT_REQUESTED") }
-                    val methods = Store.all("payment_methods").filter { it.optBoolean("active", true) }
-                    val m0 = methods.firstOrNull()
-                    val payInfo = if (m0 == null) Lang.t("no_payment_methods") else {
-                        val typeLbl = pmTypeLabel(m0.optString("type"))
-                        (if (typeLbl.isEmpty()) "" else typeLbl + " — ") + m0.optString("name") +
-                            "\n" + m0.optString("details") + "\n" + m0.optString("instructions")
-                    }
-                    Store.notify(o.optString("buyerEmail"),
-                        Lang.t("n_payment_request") + " " + o.optString("title") + "\n" +
-                            Lang.t("commission") + " " + money(o.optDouble("commission")) + "\n" + payInfo)
-                    pushSystemNotification("PALLET PRO", Lang.t("n_payment_request") + " " + o.optString("title"))
-                    toast(Lang.t("saved_msg"))
-                    showTab("account")
+                    // «📤 إرسال حساب الدفع للمشتري»: a confirmation FIRST
+                    // summarizing EXACTLY what will be sent — the full
+                    // payment instruction, ALL active payment accounts
+                    // and the exact commission — so the admin sees the
+                    // real content (including a "no payment methods"
+                    // problem, if any) BEFORE the buyer ever does.
+                    // Nothing is sent and the order does not move until
+                    // he confirms.
+                    val summary = Lang.t("send_pay_confirm_intro") + "\n" +
+                        String.format(Lang.t("pay_instructions_full"), money(o.optDouble("commission"))) +
+                        "\n" + payInfoText() + "\n" + Lang.t("pay_instructions_send")
+                    AlertDialog.Builder(this)
+                        .setTitle(Lang.t("admin_accept"))
+                        .setMessage(summary)
+                        .setPositiveButton(Lang.t("btn_send_msg")) { _, _ ->
+                            // Recomputed at SEND time (never a stale
+                            // snapshot): all currently active methods.
+                            val payInfo = payInfoText()
+                            Store.update("orders", o.optString("id")) { it.put("status", "PAYMENT_REQUESTED") }
+                            Store.notify(o.optString("buyerEmail"),
+                                Lang.t("n_payment_request") + " " + o.optString("title") + "\n" +
+                                    String.format(Lang.t("pay_instructions_full"), money(o.optDouble("commission"))) +
+                                    "\n" + payInfo + "\n" + Lang.t("pay_instructions_send"))
+                            pushSystemNotification("PALLET PRO", Lang.t("n_payment_request") + " " + o.optString("title"))
+                            toast(Lang.t("saved_msg"))
+                            showTab("account")
+                        }
+                        .setNegativeButton(Lang.t("btn_cancel"), null)
+                        .show()
                 }
                 c.addView(accept)
                 c.addView(cancelBtn())
@@ -2863,6 +3178,57 @@ class MainActivity : AppCompatActivity() {
                         .show()
                 }
                 c.addView(reject)
+                // Quick action «المبلغ ناقص»: the transfer arrived SHORT.
+                // The admin enters the missing amount (€) + an optional
+                // note; the buyer is notified «المبلغ ناقص — قم بتحويل
+                // باقي المبلغ: €X» and the order returns to
+                // PAYMENT_REQUESTED so he can top up and re-submit proof.
+                val shortfall = darkBtn(Lang.t("admin_shortfall"))
+                shortfall.setOnClickListener {
+                    val box = LinearLayout(this).apply {
+                        orientation = LinearLayout.VERTICAL
+                        setPadding(dp(16), dp(8), dp(16), 0)
+                    }
+                    val amountIn = EditText(this).apply {
+                        hint = Lang.t("shortfall_amount_hint")
+                        inputType = android.text.InputType.TYPE_CLASS_NUMBER or
+                            android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL
+                        setTextColor(Color.parseColor("#1D1710"))
+                        setHintTextColor(Color.parseColor("#8A7B63"))
+                        setPadding(dp(12), dp(10), dp(12), dp(10))
+                    }
+                    val noteIn = EditText(this).apply {
+                        hint = Lang.t("shortfall_note_hint")
+                        setTextColor(Color.parseColor("#1D1710"))
+                        setHintTextColor(Color.parseColor("#8A7B63"))
+                        setPadding(dp(12), dp(10), dp(12), dp(10))
+                    }
+                    box.addView(amountIn); box.addView(noteIn)
+                    AlertDialog.Builder(this)
+                        .setTitle(Lang.t("admin_shortfall"))
+                        .setView(box)
+                        .setPositiveButton(Lang.t("btn_send_msg")) { _, _ ->
+                            val missing = amountIn.text.toString().toDoubleOrNull() ?: 0.0
+                            if (missing <= 0) {
+                                toast(Lang.t("shortfall_required"))
+                            } else {
+                                val note = noteIn.text.toString().trim()
+                                val msg = String.format(Lang.t("n_shortfall"), money(missing)) +
+                                    if (note.isNotEmpty()) " — " + note else ""
+                                Store.update("orders", o.optString("id")) {
+                                    it.put("status", "PAYMENT_REQUESTED")
+                                    it.put("adminComment", msg)
+                                }
+                                Store.notify(o.optString("buyerEmail"),
+                                    msg + " — " + o.optString("title"))
+                                toast(Lang.t("saved_msg"))
+                                showTab("account")
+                            }
+                        }
+                        .setNegativeButton(Lang.t("btn_cancel"), null)
+                        .show()
+                }
+                c.addView(shortfall)
                 c.addView(cancelBtn())
                 c.addView(deleteBtn())
             }
@@ -3055,15 +3421,138 @@ class MainActivity : AppCompatActivity() {
     }
 
     // ---------------- notifications ----------------
+    // Notification MANAGEMENT (v1.0.8): a «تحديد» (select) mode — each
+    // row gets a checkbox, with «تحديد الكل», «حذف المحدد» and
+    // «حذف الكل» (both deletions confirmed) and «إلغاء» to exit.
+    // Deletion is PER-USER (Store.dismissNotifications): the records
+    // are shared (broadcasts/admin), so they are dismissed for this
+    // user only and stay visible to everyone else.
+    private var notifSelectMode = false
+    private val notifSelected = mutableSetOf<String>()
+    private var notifDeleteSelBtn: Button? = null
+
+    private fun deleteSelLabel(): String =
+        Lang.t("delete_selected") +
+            if (notifSelected.isNotEmpty()) " (${notifSelected.size})" else ""
+
     private fun notificationsView(): View {
         val col = column()
-        col.addView(tv(Lang.t("notifs_title"), 20f, true, Color.parseColor("#E8B923")))
-        val list = Store.notificationsFor(Store.sessionEmail)
+        val me = Store.sessionEmail
+        val list = Store.notificationsFor(me)
+        if (list.isEmpty()) {
+            notifSelectMode = false
+            notifSelected.clear()
+        }
+        // Header: title + «تحديد» button (enters select mode) whenever
+        // there is anything to manage.
+        val headRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        headRow.addView(tv(Lang.t("notifs_title"), 20f, true, Color.parseColor("#E8B923")).apply {
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        })
+        if (list.isNotEmpty() && !notifSelectMode) {
+            val selBtn = darkBtn(Lang.t("btn_select"))
+            selBtn.setOnClickListener {
+                notifSelectMode = true
+                notifSelected.clear()
+                showTab("notifs")
+            }
+            headRow.addView(selBtn)
+        }
+        col.addView(headRow)
+
+        if (notifSelectMode && list.isNotEmpty()) {
+            val bar = card()
+            val selAll = darkBtn(Lang.t("select_all"))
+            selAll.setOnClickListener {
+                if (notifSelected.size >= list.size) notifSelected.clear()
+                else list.forEach { notifSelected.add(it.optString("id")) }
+                showTab("notifs")
+            }
+            bar.addView(selAll)
+            val delSel = goldBtn(deleteSelLabel())
+            notifDeleteSelBtn = delSel
+            delSel.setOnClickListener {
+                if (notifSelected.isEmpty()) {
+                    toast(Lang.t("no_selection")); return@setOnClickListener
+                }
+                AlertDialog.Builder(this)
+                    .setTitle(Lang.t("delete_selected"))
+                    .setMessage(Lang.t("confirm_delete_selected"))
+                    .setPositiveButton(Lang.t("btn_delete")) { _, _ ->
+                        Store.dismissNotifications(me, notifSelected.toList())
+                        notifSelected.clear()
+                        notifSelectMode = false
+                        toast(Lang.t("notifs_deleted"))
+                        showTab("notifs")
+                    }
+                    .setNegativeButton(Lang.t("btn_cancel"), null)
+                    .show()
+            }
+            bar.addView(delSel)
+            val delAll = darkBtn(Lang.t("delete_all"))
+            delAll.setOnClickListener {
+                AlertDialog.Builder(this)
+                    .setTitle(Lang.t("delete_all"))
+                    .setMessage(Lang.t("confirm_delete_all"))
+                    .setPositiveButton(Lang.t("btn_delete")) { _, _ ->
+                        Store.dismissNotifications(me, list.map { it.optString("id") })
+                        notifSelected.clear()
+                        notifSelectMode = false
+                        toast(Lang.t("notifs_deleted"))
+                        showTab("notifs")
+                    }
+                    .setNegativeButton(Lang.t("btn_cancel"), null)
+                    .show()
+            }
+            bar.addView(delAll)
+            val cancelSel = darkBtn(Lang.t("btn_cancel"))
+            cancelSel.setOnClickListener {
+                notifSelectMode = false
+                notifSelected.clear()
+                showTab("notifs")
+            }
+            bar.addView(cancelSel)
+            col.addView(bar)
+        }
+
         if (list.isEmpty()) col.addView(tv(Lang.t("no_notifs"), 14f, false, Color.WHITE))
+        val dateFmt = java.text.SimpleDateFormat("dd/MM HH:mm")
         list.forEach { n ->
             val c = card()
-            c.addView(tv(n.optString("text"), 14f))
-            c.addView(tv(java.text.SimpleDateFormat("dd/MM HH:mm").format(java.util.Date(n.optLong("ts"))), 11f))
+            val dateText = dateFmt.format(java.util.Date(n.optLong("ts")))
+            if (notifSelectMode) {
+                val row = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.TOP
+                }
+                val cb = CheckBox(this).apply {
+                    isChecked = n.optString("id") in notifSelected
+                    setOnCheckedChangeListener { _, checked ->
+                        if (checked) notifSelected.add(n.optString("id"))
+                        else notifSelected.remove(n.optString("id"))
+                        notifDeleteSelBtn?.text = deleteSelLabel()
+                    }
+                }
+                row.addView(cb)
+                val txtCol = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    layoutParams = LinearLayout.LayoutParams(
+                        0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                }
+                txtCol.addView(tv(n.optString("text"), 14f))
+                txtCol.addView(tv(dateText, 11f))
+                row.addView(txtCol)
+                c.addView(row)
+                // Tapping anywhere on the row toggles its checkbox.
+                c.isClickable = true
+                c.setOnClickListener { cb.isChecked = !cb.isChecked }
+            } else {
+                c.addView(tv(n.optString("text"), 14f))
+                c.addView(tv(dateText, 11f))
+            }
             col.addView(c)
         }
         val v = scrollOf(col)
