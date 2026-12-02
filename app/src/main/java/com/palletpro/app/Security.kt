@@ -65,14 +65,16 @@ object SecureStore {
     }
 
     /** Inverse of [encrypt]; null if the data is not valid ciphertext. */
-    fun decrypt(data: String): String? = try {
-        val raw = Base64.decode(data, Base64.NO_WRAP)
-        if (raw.size <= 12) return null
-        val cipher = Cipher.getInstance(TRANSFORMATION)
-        cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, raw.copyOfRange(0, 12)))
-        String(cipher.doFinal(raw.copyOfRange(12, raw.size)), Charsets.UTF_8)
-    } catch (e: Exception) {
-        null
+    fun decrypt(data: String): String? {
+        return try {
+            val raw = Base64.decode(data, Base64.NO_WRAP)
+            if (raw.size <= 12) return null
+            val cipher = Cipher.getInstance(TRANSFORMATION)
+            cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, raw.copyOfRange(0, 12)))
+            String(cipher.doFinal(raw.copyOfRange(12, raw.size)), Charsets.UTF_8)
+        } catch (e: Exception) {
+            null
+        }
     }
 }
 
