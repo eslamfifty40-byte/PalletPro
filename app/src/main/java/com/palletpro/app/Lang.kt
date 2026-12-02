@@ -95,7 +95,15 @@ object Lang {
         "forgot_pw" to "نسيت كلمة السر", "reset_title" to "استعادة كلمة السر",
         "btn_send_code" to "ابعت كود الاستعادة", "btn_reset" to "تعيين كلمة السر الجديدة",
         "pw_updated" to "تم تحديث كلمة السر",
-        "email_taken" to "البريد ده مسجل قبل كده — سجل دخول"
+        "email_taken" to "البريد ده مسجل قبل كده — سجل دخول",
+        "btn_signin" to "تسجيل الدخول",
+        "pick_account" to "اختر حساب Gmail",
+        "use_other_account" to "استخدام حساب آخر",
+        "enter_password_hint" to "اكتب كلمة السر ودوس «تسجيل الدخول»",
+        "choose_role_title" to "اختر دورك",
+        "choose_role_msg" to "أنت تاجر (بائع) ولا مشتري؟ تقدر تغيّره في أي وقت من تبويب «حسابي».",
+        "change_role" to "تغيير الدور",
+        "role_saved" to "تم حفظ الدور", "btn_cancel" to "إلغاء"
     )
 
     private val en = mapOf(
@@ -179,7 +187,15 @@ object Lang {
         "forgot_pw" to "Forgot password", "reset_title" to "Reset password",
         "btn_send_code" to "Send reset code", "btn_reset" to "Set new password",
         "pw_updated" to "Password updated",
-        "email_taken" to "This email is already registered — sign in"
+        "email_taken" to "This email is already registered — sign in",
+        "btn_signin" to "Sign in",
+        "pick_account" to "Choose a Gmail account",
+        "use_other_account" to "Use another account",
+        "enter_password_hint" to "Enter your password and tap Sign in",
+        "choose_role_title" to "Choose your role",
+        "choose_role_msg" to "Are you a trader (seller) or a buyer? You can change it anytime from the Account tab.",
+        "change_role" to "Change role",
+        "role_saved" to "Role saved", "btn_cancel" to "Cancel"
     )
 
     private val fr = mapOf(
@@ -263,7 +279,15 @@ object Lang {
         "forgot_pw" to "Mot de passe oublié", "reset_title" to "Réinitialiser le mot de passe",
         "btn_send_code" to "Envoyer le code", "btn_reset" to "Définir le nouveau mot de passe",
         "pw_updated" to "Mot de passe mis à jour",
-        "email_taken" to "Cet e-mail est déjà enregistré — connectez-vous"
+        "email_taken" to "Cet e-mail est déjà enregistré — connectez-vous",
+        "btn_signin" to "Se connecter",
+        "pick_account" to "Choisissez un compte Gmail",
+        "use_other_account" to "Utiliser un autre compte",
+        "enter_password_hint" to "Saisissez votre mot de passe puis touchez « Se connecter »",
+        "choose_role_title" to "Choisissez votre rôle",
+        "choose_role_msg" to "Êtes-vous commerçant (vendeur) ou acheteur ? Vous pouvez le changer à tout moment depuis l'onglet Compte.",
+        "change_role" to "Changer de rôle",
+        "role_saved" to "Rôle enregistré", "btn_cancel" to "Annuler"
     )
 
     private val it = mapOf(
@@ -347,7 +371,15 @@ object Lang {
         "forgot_pw" to "Password dimenticata", "reset_title" to "Reimposta password",
         "btn_send_code" to "Invia codice", "btn_reset" to "Imposta nuova password",
         "pw_updated" to "Password aggiornata",
-        "email_taken" to "Questa email è già registrata — accedi"
+        "email_taken" to "Questa email è già registrata — accedi",
+        "btn_signin" to "Accedi",
+        "pick_account" to "Scegli un account Gmail",
+        "use_other_account" to "Usa un altro account",
+        "enter_password_hint" to "Inserisci la password e tocca « Accedi »",
+        "choose_role_title" to "Scegli il tuo ruolo",
+        "choose_role_msg" to "Sei un commerciante (venditore) o un acquirente? Puoi cambiarlo in qualsiasi momento dalla scheda Account.",
+        "change_role" to "Cambia ruolo",
+        "role_saved" to "Ruolo salvato", "btn_cancel" to "Annulla"
     )
 
     private val maps = mapOf("ar" to ar, "en" to en, "fr" to fr, "it" to it)

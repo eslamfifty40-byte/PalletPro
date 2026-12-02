@@ -184,6 +184,23 @@ object Store {
         update("users", u.optString("id")) { it.put("pwHash", pwHash) }
     }
 
+    /** Persist a user's role (trader/buyer) on the account record itself. */
+    fun setUserRole(email: String, role: String) {
+        val u = findUser(email) ?: return
+        update("users", u.optString("id")) { it.put("role", role) }
+    }
+
+    // ---------- previously used accounts (for the in-app Gmail picker) ----------
+    fun rememberAccount(email: String) {
+        if (email.isEmpty()) return
+        val set = (prefs.getStringSet("known_accounts", emptySet()) ?: emptySet()).toMutableSet()
+        set.add(email)
+        prefs.edit().putStringSet("known_accounts", set).apply()
+    }
+
+    fun knownAccounts(): List<String> =
+        (prefs.getStringSet("known_accounts", emptySet()) ?: emptySet()).sorted()
+
     /** In-progress sign-up / password-reset flow (code, expiry, attempts) — encrypted. */
     var pendingJson: String?
         get() = getSecret("pending_flow")

@@ -394,37 +394,79 @@ class MainActivity : AppCompatActivity() {
         return backBar
     }
 
+    // Bottom-nav tab views (icon + label), kept so the active tab can be
+    // re-styled (gold) on every tab switch.
+    private val navItems = mutableMapOf<String, Pair<TextView, TextView>>()
+
     private fun buildNav(): View {
         val bar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             setBackgroundColor(Color.parseColor("#1E170E"))
-            setPadding(dp(2), dp(6), dp(2), dp(6))
+            setPadding(dp(2), dp(6), dp(2), dp(8))
         }
+        // Every tab: a LARGE icon (27sp glyph) above its label. The active
+        // tab gets a gold-outlined pill behind the icon + a bold gold label.
         val tabs = listOf(
-            "home" to "tab_home", "market" to "tab_market", "requests" to "tab_requests",
-            "notifs" to "tab_notifs", "account" to "tab_account"
+            Triple("home", "tab_home", "\uD83C\uDFE0"),        // 🏠
+            Triple("market", "tab_market", "\uD83D\uDED2"),    // 🛒
+            Triple("requests", "tab_requests", "\uD83D\uDCCB"), // 📋
+            Triple("notifs", "tab_notifs", "\uD83D\uDD14"),    // 🔔
+            Triple("account", "tab_account", "\uD83D\uDC64")   // 👤
         )
-        for ((key, labelKey) in tabs) {
+        navItems.clear()
+        for ((key, labelKey, icon) in tabs) {
             val wrap = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
                 layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
                 isClickable = true
                 setOnClickListener { showTab(key) }
             }
-            wrap.addView(tv(Lang.t(labelKey), 12f, key == currentTab, Color.parseColor("#F5D67B")).apply { gravity = Gravity.CENTER })
+            val iconTv = tv(icon, 27f).apply {
+                gravity = Gravity.CENTER
+                setPadding(dp(12), dp(3), dp(12), dp(3))
+            }
             if (key == "notifs") {
+                // Unread badge overlays the bell icon's top corner.
+                val frame = FrameLayout(this@MainActivity)
+                frame.addView(iconTv)
                 notifBadge = tv("", 11f, true, Color.WHITE).apply {
                     gravity = Gravity.CENTER
                     background = GradientDrawable().apply {
                         setColor(Color.parseColor("#C0392B")); cornerRadius = dp(9).toFloat()
                     }
                     setPadding(dp(6), 0, dp(6), 0)
+                    layoutParams = FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+                        .apply { gravity = Gravity.TOP or Gravity.END }
+                    visibility = View.GONE
                 }
-                wrap.addView(notifBadge)
+                frame.addView(notifBadge)
+                wrap.addView(frame)
+            } else {
+                wrap.addView(iconTv)
             }
+            val labelTv = tv(Lang.t(labelKey), 12f, false, Color.parseColor("#F5D67B")).apply {
+                gravity = Gravity.CENTER
+            }
+            wrap.addView(labelTv)
+            navItems[key] = iconTv to labelTv
             bar.addView(wrap)
         }
+        updateNavStyles()
         return bar
+    }
+
+    private fun updateNavStyles() {
+        for ((key, views) in navItems) {
+            val (iconTv, labelTv) = views
+            val active = key == currentTab
+            iconTv.background = if (active) GradientDrawable().apply {
+                setColor(Color.parseColor("#3A2C10")); cornerRadius = dp(14).toFloat()
+                setStroke(dp(1), Color.parseColor("#C99700"))
+            } else null
+            labelTv.setTypeface(labelTv.typeface, if (active) Typeface.BOLD else Typeface.NORMAL)
+            labelTv.setTextColor(Color.parseColor(if (active) "#E8B923" else "#B8A888"))
+        }
     }
 
     private fun refreshBadge() {
@@ -436,6 +478,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun showTab(key: String) {
         currentTab = key
+        updateNavStyles()
         backAction = null
         if (::backBar.isInitialized) backBar.visibility = View.GONE
         val view = when (key) {
@@ -1102,6 +1145,7 @@ class MainActivity : AppCompatActivity() {
             Store.sessionEmail = p.optString("email")
             Store.sessionName = p.optString("name")
             Store.sessionRole = p.optString("role")
+            Store.rememberAccount(p.optString("email"))
             Store.pendingJson = null
             toast(Lang.t("welcome"))
             showTab("account")
@@ -1165,7 +1209,9 @@ class MainActivity : AppCompatActivity() {
             val user = Store.findUser(email)
             Store.sessionEmail = email
             Store.sessionName = user?.optString("name") ?: ""
-            Store.sessionRole = user?.optString("role") ?: "buyer"
+            val r = user?.optString("role") ?: ""
+            Store.sessionRole = if (r == "trader" || r == "buyer") r else null
+            Store.rememberAccount(email)
             Store.pendingJson = null
             toast(Lang.t("pw_updated"))
             showTab("account")
@@ -1175,18 +1221,164 @@ class MainActivity : AppCompatActivity() {
         return scrollOf(col)
     }
 
+    // ---------------- sign-in: admin auto-detect + role-after-login ----------------
+
+    /**
+     * Sign-in with NO role picker on the sign-in screen:
+     * 1) ADMIN FIRST — if the Gmail is the owner's official address
+     *    (ApiConfig.OWNER_NOTIFICATION_EMAIL = palletpro.france@gmail.com)
+     *    and the password matches the admin password, sign straight into
+     *    the admin panel. NO pre-existing account is required, so the admin
+     *    can never hit "account not found".
+     * 2) Regular users — Gmail + password against their stored account.
+     * After sign-in, a regular user with no role yet is asked ONCE
+     * (roleChoiceView); the role stays changeable in the Account tab.
+     */
+    private fun attemptSignIn(email: String, pw: String) {
+        if (!email.contains("@") || !email.contains(".")) {
+            toast(Lang.t("invalid_gmail")); return
+        }
+        if (email == ApiConfig.OWNER_NOTIFICATION_EMAIL) {
+            if (!Store.checkAdminPassword(pw)) {
+                toast(Lang.t("invalid_admin_pw")); return
+            }
+            Store.sessionEmail = email
+            Store.sessionName = Lang.t("founder_name")
+            Store.sessionRole = "admin"
+            Store.rememberAccount(email)
+            toast(Lang.t("welcome"))
+            showTab("account")
+            return
+        }
+        val user = Store.findUser(email)
+        if (user == null) {
+            toast(Lang.t("account_not_found")); return
+        }
+        val stored = user.optString("pwHash")
+        if (stored.isNotEmpty() && stored != sha256Hex(pw)) {
+            toast(Lang.t("invalid_password")); return
+        }
+        // Legacy account without a password yet: claim it with this one.
+        if (stored.isEmpty()) Store.setUserPassword(email, sha256Hex(pw))
+        Store.sessionEmail = email
+        Store.sessionName = user.optString("name")
+        Store.rememberAccount(email)
+        val role = user.optString("role")
+        if (role != "trader" && role != "buyer") {
+            // No role set yet: ask once on the post-login role screen.
+            Store.sessionRole = null
+            showRaw(roleChoiceView())
+        } else {
+            Store.sessionRole = role
+            toast(Lang.t("welcome"))
+            showTab("account")
+        }
+    }
+
+    /** Post-login role choice — also used to CHANGE the role from Account. */
+    private fun roleChoiceView(): View {
+        val col = column()
+        val c = card()
+        c.addView(tv(Lang.t("choose_role_title"), 19f, true).apply { gravity = Gravity.CENTER })
+        c.addView(tv(Lang.t("choose_role_msg"), 14f).apply { gravity = Gravity.CENTER })
+        val current = Store.sessionRole
+        val traderBtn = goldBtn(Lang.t("role_trader") + if (current == "trader") " ✓" else "")
+        traderBtn.setOnClickListener { applyRole("trader") }
+        c.addView(traderBtn)
+        val buyerBtn = darkBtn(Lang.t("role_buyer") + if (current == "buyer") " ✓" else "")
+        buyerBtn.setOnClickListener { applyRole("buyer") }
+        c.addView(buyerBtn)
+        col.addView(c)
+        return scrollOf(col)
+    }
+
+    private fun applyRole(role: String) {
+        val email = Store.sessionEmail ?: return
+        Store.setUserRole(email, role)
+        Store.sessionRole = role
+        toast(Lang.t("role_saved"))
+        showTab("account")
+    }
+
+    // ---------------- in-app Gmail account picker ----------------
+    private var pickerMailIn: EditText? = null
+    private var pickerPwIn: EditText? = null
+
+    private val accountsPermLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()) {
+        // Whatever the answer, show the picker (falls back to known accounts).
+        showGmailPickerDialog()
+    }
+
+    /** Device Google/Gmail accounts via AccountManager (needs GET_ACCOUNTS). */
+    private fun deviceGmailAccounts(): List<String> {
+        val out = mutableListOf<String>()
+        try {
+            if (hasPerm(Manifest.permission.GET_ACCOUNTS)) {
+                val am = android.accounts.AccountManager.get(this)
+                for (a in am.getAccountsByType("com.google")) {
+                    val e = a.name.trim().lowercase()
+                    if (e.contains("@") && e !in out) out.add(e)
+                }
+            }
+        } catch (e: Exception) { /* picker falls back to known accounts */ }
+        return out
+    }
+
+    private fun showGmailPicker(mailIn: EditText, pwIn: EditText) {
+        pickerMailIn = mailIn; pickerPwIn = pwIn
+        if (hasPerm(Manifest.permission.GET_ACCOUNTS)) showGmailPickerDialog()
+        else accountsPermLauncher.launch(Manifest.permission.GET_ACCOUNTS)
+    }
+
+    /**
+     * Bottom-sheet-style dialog listing the device's Gmail accounts plus
+     * previously used accounts, and «استخدام حساب آخر» to type a different
+     * Gmail. Picking an account fills the Gmail field (and signs in at once
+     * if a password is already typed). Everything stays inside the app.
+     */
+    private fun showGmailPickerDialog() {
+        val mailIn = pickerMailIn ?: return
+        val pwIn = pickerPwIn ?: return
+        val accounts = (deviceGmailAccounts() + Store.knownAccounts()).distinct()
+        val items = accounts + Lang.t("use_other_account")
+        AlertDialog.Builder(this)
+            .setTitle(Lang.t("pick_account"))
+            .setItems(items.toTypedArray()) { _, which ->
+                if (which < accounts.size) {
+                    val email = accounts[which]
+                    mailIn.setText(email)
+                    mailIn.setSelection(email.length)
+                    val pw = pwIn.text.toString()
+                    if (pw.isNotEmpty()) attemptSignIn(email, pw)
+                    else {
+                        toast(Lang.t("enter_password_hint"))
+                        pwIn.requestFocus()
+                    }
+                } else {
+                    // "Use another account": clear and focus the Gmail field.
+                    mailIn.setText("")
+                    mailIn.requestFocus()
+                }
+            }
+            .setNegativeButton(Lang.t("btn_cancel"), null)
+            .show()
+    }
+
     // ---------------- account: Gmail sign-in + orders ----------------
     private fun accountView(): View {
         val col = column()
         val me = Store.sessionEmail
         if (me == null) {
-            // IN-APP Gmail sign-in: the role choice + Gmail sign-in form run
-            // entirely INSIDE the app — no browser or external page is ever
-            // opened. The session persists (Store) and the signed-in profile
-            // (name, Gmail, role) is shown right here inside the app.
-            // Production OAuth: plug the real Google web client ID into
-            // ApiConfig.GOOGLE_WEB_CLIENT_ID to swap this email session for
-            // a Google OAuth token flow without changing this screen.
+            // IN-APP sign-in — entirely INSIDE the app, no browser is ever
+            // opened, and there is NO role picker on this screen:
+            //  - the admin is auto-detected (his Gmail + admin password,
+            //    checked FIRST by attemptSignIn — no account needed);
+            //  - regular users sign in with Gmail + password;
+            //  - a user's role (trader/buyer) is asked once AFTER sign-in
+            //    and stays changeable in the profile.
+            // Two buttons: (a) big «تسجيل الدخول» for the typed credentials,
+            // (b) «تسجيل الدخول بـ Gmail» opening the in-app account picker.
             val c = card()
             val logoIv = ImageView(this).apply {
                 setImageResource(R.drawable.logo_full)
@@ -1197,28 +1389,28 @@ class MainActivity : AppCompatActivity() {
             // Centered column under the logo: heading, then subtitle — both centered.
             c.addView(tv(Lang.t("signin_title"), 19f, true).apply { gravity = Gravity.CENTER })
             c.addView(tv(Lang.t("signin_sub"), 13f).apply { gravity = Gravity.CENTER })
-            c.addView(tv(Lang.t("role"), 14f, true))
-            val roleGroup = RadioGroup(this).apply { orientation = RadioGroup.VERTICAL }
-            val rbTrader = RadioButton(this).apply { text = Lang.t("role_trader"); id = View.generateViewId() }
-            val rbBuyer = RadioButton(this).apply { text = Lang.t("role_buyer"); id = View.generateViewId() }
-            val rbAdmin = RadioButton(this).apply { text = Lang.t("role_admin"); id = View.generateViewId() }
-            roleGroup.addView(rbTrader); roleGroup.addView(rbBuyer); roleGroup.addView(rbAdmin)
-            roleGroup.check(rbBuyer.id)
-            c.addView(roleGroup)
             val mailIn = input(Lang.t("field_gmail")); c.addView(mailIn)
-            // Account password — for the Admin role this is the admin password.
+            // Password field — for the admin Gmail this is the admin password.
             val pwIn = input(Lang.t("field_password")).apply {
                 inputType = android.text.InputType.TYPE_CLASS_TEXT or
                     android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
             }
             c.addView(pwIn)
-            // Gmail sign-in button with the official multicolor Google "G"
-            // in a white circular badge beside the label (not a plain-text G).
+            // (a) Primary button: big «تسجيل الدخول» for the typed Gmail + password.
+            val signInBtn = goldBtn(Lang.t("btn_signin"))
+            signInBtn.setOnClickListener {
+                attemptSignIn(mailIn.text.toString().trim().lowercase(), pwIn.text.toString())
+            }
+            c.addView(signInBtn)
+            // (b) «تسجيل الدخول بـ Gmail» button (white, Google-style) with
+            // the official multicolor Google "G" in a badge beside the label.
+            // It opens the IN-APP Gmail account picker (see showGmailPicker).
             val btn = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER
                 isClickable = true; isFocusable = true
                 background = GradientDrawable().apply {
-                    setColor(Color.parseColor("#C99700")); cornerRadius = dp(10).toFloat()
+                    setColor(Color.WHITE); cornerRadius = dp(10).toFloat()
+                    setStroke(dp(1), Color.parseColor("#C99700"))
                 }
                 setPadding(dp(14), dp(8), dp(14), dp(8))
                 layoutParams = LinearLayout.LayoutParams(
@@ -1229,59 +1421,19 @@ class MainActivity : AppCompatActivity() {
                     scaleType = ImageView.ScaleType.FIT_CENTER
                     setPadding(dp(5), dp(5), dp(5), dp(5))
                     background = GradientDrawable().apply {
-                        shape = GradientDrawable.OVAL; setColor(Color.WHITE)
+                        shape = GradientDrawable.OVAL; setColor(Color.parseColor("#F5EFE0"))
                     }
                     layoutParams = LinearLayout.LayoutParams(dp(34), dp(34))
                 }
                 addView(badge)
-                addView(tv(Lang.t("btn_gmail"), 15f, true, Color.WHITE).apply {
+                addView(tv(Lang.t("btn_gmail"), 15f, true, Color.parseColor("#1D1710")).apply {
                     gravity = Gravity.CENTER
                     layoutParams = LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
                         .apply { marginStart = dp(10) }
                 })
             }
-            btn.setOnClickListener {
-                val email = mailIn.text.toString().trim().lowercase()
-                val pw = pwIn.text.toString()
-                if (!email.contains("@") || !email.contains(".")) {
-                    toast(Lang.t("invalid_gmail")); return@setOnClickListener
-                }
-                val chosen = when (roleGroup.checkedRadioButtonId) {
-                    rbTrader.id -> "trader"
-                    rbAdmin.id -> "admin"
-                    else -> "buyer"
-                }
-                if (chosen == "admin") {
-                    // The admin account is tied to the app's official Gmail:
-                    // admin sign-in requires THIS address + the admin password.
-                    if (email != ApiConfig.OWNER_NOTIFICATION_EMAIL) {
-                        toast(Lang.t("invalid_admin_email")); return@setOnClickListener
-                    }
-                    if (!Store.checkAdminPassword(pw)) {
-                        toast(Lang.t("invalid_admin_pw")); return@setOnClickListener
-                    }
-                    Store.sessionEmail = email
-                    Store.sessionName = Lang.t("founder_name")
-                    Store.sessionRole = "admin"
-                } else {
-                    val user = Store.findUser(email)
-                    if (user == null) {
-                        toast(Lang.t("account_not_found")); return@setOnClickListener
-                    }
-                    val stored = user.optString("pwHash")
-                    if (stored.isNotEmpty() && stored != sha256Hex(pw)) {
-                        toast(Lang.t("invalid_password")); return@setOnClickListener
-                    }
-                    // Legacy account without a password yet: claim it with this one.
-                    if (stored.isEmpty()) Store.setUserPassword(email, sha256Hex(pw))
-                    Store.sessionEmail = email
-                    Store.sessionName = user.optString("name")
-                    Store.sessionRole = user.optString("role", chosen)
-                }
-                toast(Lang.t("welcome"))
-                showTab("account")
-            }
+            btn.setOnClickListener { showGmailPicker(mailIn, pwIn) }
             c.addView(btn)
             val forgot = darkBtn(Lang.t("forgot_pw"))
             forgot.setOnClickListener { showRaw(forgotView()) }
@@ -1297,8 +1449,16 @@ class MainActivity : AppCompatActivity() {
         profile.addView(tv(when (Store.sessionRole) {
             "trader" -> Lang.t("role_trader")
             "admin" -> Lang.t("role_admin")
-            else -> Lang.t("role_buyer")
+            "buyer" -> Lang.t("role_buyer")
+            else -> Lang.t("choose_role_title")
         }, 13f))
+        // Role stays changeable here in the profile (admin excluded — his
+        // role is fixed). If no role is set yet, this is where it's asked.
+        if (Store.sessionRole != "admin") {
+            val chRole = darkBtn(Lang.t("change_role"))
+            chRole.setOnClickListener { showRaw(roleChoiceView()) }
+            profile.addView(chRole)
+        }
         val out = darkBtn(Lang.t("btn_signout"))
         out.setOnClickListener { Store.signOut(); showTab("account") }
         profile.addView(out)
