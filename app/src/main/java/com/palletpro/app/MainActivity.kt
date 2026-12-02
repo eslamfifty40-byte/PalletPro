@@ -2226,6 +2226,11 @@ class MainActivity : AppCompatActivity() {
             val chRole = darkBtn(Lang.t("change_role"))
             chRole.setOnClickListener { showRaw(roleChoiceView()) }
             profile.addView(chRole)
+            // Change password is a compact ACTION, not an always-open
+            // card (owner request, v1.0.9): the form lives in a dialog.
+            val pwBtn = darkBtn("🔑 " + Lang.t("change_pw_user"))
+            pwBtn.setOnClickListener { showChangePasswordDialog() }
+            profile.addView(pwBtn)
         }
         val out = darkBtn(Lang.t("btn_signout"))
         out.setOnClickListener { Store.signOut(); showTab("account") }
@@ -2236,34 +2241,6 @@ class MainActivity : AppCompatActivity() {
         updBtn.setOnClickListener { manualUpdateCheck(updBtn) }
         profile.addView(updBtn)
         col.addView(profile)
-
-        // Change password (buyer/trader accounts; admin has his own in the panel).
-        if (Store.sessionRole != "admin") {
-            val pwc = card()
-            pwc.addView(tv(Lang.t("change_pw_user"), 15f, true))
-            val oldIn = input(Lang.t("field_old_pw")).apply {
-                inputType = android.text.InputType.TYPE_CLASS_TEXT or
-                    android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
-            }
-            val newIn = input(Lang.t("field_new_pw")).apply {
-                inputType = android.text.InputType.TYPE_CLASS_TEXT or
-                    android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
-            }
-            pwc.addView(passwordRow(oldIn)); pwc.addView(passwordRow(newIn))
-            val b = goldBtn(Lang.t("change_pw_user"))
-            b.setOnClickListener {
-                val stored = Store.findUser(me)?.optString("pwHash") ?: ""
-                if (stored.isNotEmpty() && !verifyPasswordHash(oldIn.text.toString(), stored)) {
-                    toast(Lang.t("invalid_password")); return@setOnClickListener
-                }
-                if (newIn.text.toString().length < 6) return@setOnClickListener
-                Store.setUserPassword(me, saltedHash(newIn.text.toString()))
-                toast(Lang.t("pw_updated"))
-                showTab("account")
-            }
-            pwc.addView(b)
-            col.addView(pwc)
-        }
 
         // OWNER ONLY: collected-commission totals are visible exclusively to
         // the owner account (Ahmed Hamdan) — hidden from traders and buyers.
@@ -2295,6 +2272,54 @@ class MainActivity : AppCompatActivity() {
         if (incoming.isEmpty()) col.addView(tv(Lang.t("no_orders"), 13f, false, Color.WHITE))
         incoming.reversed().forEach { col.addView(orderCard(it, mine = false)) }
         return scrollOf(col)
+    }
+
+    /**
+     * User change-password DIALOG (v1.0.9, owner request): opened from
+     * the compact «🔑 تغيير كلمة السر» button in the Account tab — the
+     * form no longer sits open in the tab. Same validation and behavior
+     * as the old always-visible card: verify the current password, new
+     * password ≥ 6 chars, save as a salted hash, «pw_updated» toast.
+     * A failed attempt keeps the dialog open (like the card kept the
+     * form), so the positive button is wired after show().
+     * (The ADMIN panel's admin-password card is separate and unchanged.)
+     */
+    private fun showChangePasswordDialog() {
+        val me = Store.sessionEmail ?: return
+        val oldIn = input(Lang.t("field_old_pw")).apply {
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or
+                android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+        }
+        val newIn = input(Lang.t("field_new_pw")).apply {
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or
+                android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+        }
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(22), dp(12), dp(22), dp(6))
+            addView(passwordRow(oldIn))
+            addView(passwordRow(newIn))
+        }
+        val dialog = AlertDialog.Builder(this)
+            .setTitle(Lang.t("change_pw_user"))
+            .setView(box)
+            .setPositiveButton(Lang.t("btn_save"), null)
+            .setNegativeButton(Lang.t("btn_cancel"), null)
+            .create()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val stored = Store.findUser(me)?.optString("pwHash") ?: ""
+                if (stored.isNotEmpty() && !verifyPasswordHash(oldIn.text.toString(), stored)) {
+                    toast(Lang.t("invalid_password")); return@setOnClickListener
+                }
+                if (newIn.text.toString().length < 6) return@setOnClickListener
+                Store.setUserPassword(me, saltedHash(newIn.text.toString()))
+                toast(Lang.t("pw_updated"))
+                dialog.dismiss()
+                showTab("account")
+            }
+        }
+        dialog.show()
     }
 
     private fun orderCard(o: JSONObject, mine: Boolean): View {
