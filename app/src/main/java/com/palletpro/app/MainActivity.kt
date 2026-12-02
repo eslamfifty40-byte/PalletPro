@@ -64,16 +64,58 @@ class MainActivity : AppCompatActivity() {
     private var currentTab = "home"
     private var langInitDone = false
 
+    // --- shared photo-attachment helpers (v1.0.14: photo removal) ---
+
+    /** Deletes a temp crop file (filesDir/crops/crop_*.jpg) so removing
+     *  or replacing an UNSAVED photo attachment leaves no orphan file
+     *  behind. Refs that are not crop temps (content URIs, seeded or
+     *  already-saved images) are ignored. */
+    private fun deleteCropTemp(ref: String) {
+        if (!ref.startsWith("file:")) return
+        try {
+            val f = File(ref.removePrefix("file:"))
+            if (f.parentFile == File(filesDir, "crops") && f.exists()) f.delete()
+        } catch (e: Exception) { /* best effort */ }
+    }
+
+    /** The «✕ حذف الصورة» control placed under a photo preview once a
+     *  photo is attached (v1.0.14, owner request): starts hidden, the
+     *  picker's apply* shows it, tapping it clears the attachment. */
+    private fun removePhotoBtn(onRemove: () -> Unit): Button {
+        val b = darkBtn(Lang.t("remove_photo"))
+        b.setTextColor(Color.parseColor("#E57373"))
+        b.layoutParams = LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+            .apply { setMargins(0, dp(4), 0, dp(4)) }
+        b.visibility = View.GONE
+        b.setOnClickListener { onRemove() }
+        return b
+    }
+
     // --- add-listing / add-request form photo state ---
     private var formImageRef: String = ""
     private var formPreview: ImageView? = null
     private var formPhotoStatus: TextView? = null
+    private var formRemoveBtn: Button? = null
     private var cameraFile: File? = null
 
     private fun applyFormPhoto(ref: String) {
+        // Replacing an unsaved pick deletes its temp crop (no orphans).
+        if (formImageRef != ref) deleteCropTemp(formImageRef)
         formImageRef = ref
         formPreview?.let { it.visibility = View.VISIBLE; loadInto(it, ref) }
         formPhotoStatus?.text = Lang.t("photo_ok")
+        formRemoveBtn?.visibility = View.VISIBLE
+    }
+
+    /** «✕ حذف الصورة» on the add-form picker: clears the attachment —
+     *  temp crop deleted, preview hidden; the form publishes photo-less. */
+    private fun clearFormPhoto() {
+        deleteCropTemp(formImageRef)
+        formImageRef = ""
+        formPreview?.visibility = View.GONE
+        formPhotoStatus?.text = ""
+        formRemoveBtn?.visibility = View.GONE
     }
 
     private val cameraLauncher = registerForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
@@ -95,12 +137,25 @@ class MainActivity : AppCompatActivity() {
     private var proofImageRef: String = ""
     private var proofPreview: ImageView? = null
     private var proofPhotoStatus: TextView? = null
+    private var proofRemoveBtn: Button? = null
     private var proofCameraFile: File? = null
 
     private fun applyProofPhoto(ref: String) {
+        if (proofImageRef != ref) deleteCropTemp(proofImageRef)
         proofImageRef = ref
         proofPreview?.let { it.visibility = View.VISIBLE; loadInto(it, ref) }
         proofPhotoStatus?.text = Lang.t("photo_ok")
+        proofRemoveBtn?.visibility = View.VISIBLE
+    }
+
+    /** «✕ حذف الصورة» on the payment-proof picker: clears the attached
+     *  screenshot (temp crop deleted, preview hidden again). */
+    private fun clearProofPhoto() {
+        deleteCropTemp(proofImageRef)
+        proofImageRef = ""
+        proofPreview?.visibility = View.GONE
+        proofPhotoStatus?.text = ""
+        proofRemoveBtn?.visibility = View.GONE
     }
 
     private val proofCameraLauncher = registerForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
@@ -131,6 +186,8 @@ class MainActivity : AppCompatActivity() {
         }
         makeSquare(proofPreview!!)
         box.addView(proofPreview)
+        proofRemoveBtn = removePhotoBtn { clearProofPhoto() }
+        box.addView(proofRemoveBtn)
         proofPhotoStatus = tv("", 13f)
         box.addView(proofPhotoStatus)
         box.addView(bigPhotoButtons(
@@ -149,12 +206,43 @@ class MainActivity : AppCompatActivity() {
     private var editImageRef: String = ""
     private var editPreview: ImageView? = null
     private var editPhotoStatus: TextView? = null
+    private var editRemoveBtn: Button? = null
     private var editCameraFile: File? = null
+    /** The listing's CURRENT photo when the edit form opened, and the
+     *  «photo cleared» flag: saving with it set stores an empty image
+     *  (the plain empty [editImageRef] keeps meaning "keep current"). */
+    private var editOrigRef: String = ""
+    private var editPhotoCleared: Boolean = false
 
     private fun applyEditPhoto(ref: String) {
+        if (editImageRef != ref) deleteCropTemp(editImageRef)
         editImageRef = ref
+        editPhotoCleared = false
         editPreview?.let { it.visibility = View.VISIBLE; loadInto(it, ref) }
         editPhotoStatus?.text = Lang.t("photo_ok")
+        editRemoveBtn?.visibility = View.VISIBLE
+    }
+
+    /** «✕ حذف الصورة» on the admin listing-edit picker: with a NEW pick
+     *  attached it drops the pick (temp crop deleted) and falls back to
+     *  the listing's current photo; with only the current photo shown it
+     *  marks the photo cleared, applied on save (preview hides). */
+    private fun clearEditPhoto() {
+        if (editImageRef.isNotEmpty()) {
+            deleteCropTemp(editImageRef)
+            editImageRef = ""
+            if (editOrigRef.isNotEmpty()) {
+                editPreview?.let { it.visibility = View.VISIBLE; loadInto(it, editOrigRef) }
+            } else {
+                editPreview?.visibility = View.GONE
+                editRemoveBtn?.visibility = View.GONE
+            }
+        } else if (editOrigRef.isNotEmpty() && !editPhotoCleared) {
+            editPhotoCleared = true
+            editPreview?.visibility = View.GONE
+            editRemoveBtn?.visibility = View.GONE
+        }
+        editPhotoStatus?.text = ""
     }
 
     private val editCameraLauncher = registerForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
@@ -177,6 +265,8 @@ class MainActivity : AppCompatActivity() {
      *  [editImageRef] stays empty until the admin actually picks one. */
     private fun editPhotoRow(currentRef: String): View {
         editImageRef = ""
+        editOrigRef = currentRef
+        editPhotoCleared = false
         val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         box.addView(tv(Lang.t("change_photo"), 14f, true))
         editPreview = ImageView(this).apply {
@@ -188,6 +278,9 @@ class MainActivity : AppCompatActivity() {
         makeSquare(editPreview!!)
         if (currentRef.isNotEmpty()) loadInto(editPreview!!, currentRef)
         box.addView(editPreview)
+        editRemoveBtn = removePhotoBtn { clearEditPhoto() }
+        editRemoveBtn?.visibility = if (currentRef.isNotEmpty()) View.VISIBLE else View.GONE
+        box.addView(editRemoveBtn)
         editPhotoStatus = tv("", 13f)
         box.addView(editPhotoStatus)
         box.addView(bigPhotoButtons(
@@ -206,12 +299,43 @@ class MainActivity : AppCompatActivity() {
     private var profileImageRef: String = ""
     private var profilePreview: ImageView? = null
     private var profilePhotoStatus: TextView? = null
+    private var profileRemoveBtn: Button? = null
     private var profileCameraFile: File? = null
+    /** The SAVED avatar when the edit dialog opened: removing a new pick
+     *  reverts to it; it is only cleaned up after a successful save, so
+     *  cancelling the dialog can never break the current avatar. */
+    private var profileOrigRef: String = ""
 
     private fun applyProfilePhoto(ref: String) {
+        if (profileImageRef != profileOrigRef && profileImageRef != ref) {
+            deleteCropTemp(profileImageRef)
+        }
         profileImageRef = ref
         profilePreview?.let { it.visibility = View.VISIBLE; loadInto(it, ref) }
         profilePhotoStatus?.text = Lang.t("photo_ok")
+        profileRemoveBtn?.visibility = View.VISIBLE
+    }
+
+    /** «✕ حذف الصورة» in the edit-profile dialog: with a NEW pick
+     *  attached it drops the pick (temp crop deleted) and reverts to
+     *  the saved photo; pressed on the saved photo itself it clears it
+     *  — on save the avatar falls back to the initial-letter square. */
+    private fun clearProfilePhoto() {
+        if (profileImageRef != profileOrigRef) {
+            deleteCropTemp(profileImageRef)
+            profileImageRef = profileOrigRef
+            if (profileOrigRef.isNotEmpty()) {
+                profilePreview?.let { it.visibility = View.VISIBLE; loadInto(it, profileOrigRef) }
+            } else {
+                profilePreview?.visibility = View.GONE
+                profileRemoveBtn?.visibility = View.GONE
+            }
+        } else if (profileImageRef.isNotEmpty()) {
+            profileImageRef = ""
+            profilePreview?.visibility = View.GONE
+            profileRemoveBtn?.visibility = View.GONE
+        }
+        profilePhotoStatus?.text = ""
     }
 
     private val profileCameraLauncher = registerForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
@@ -510,6 +634,7 @@ class MainActivity : AppCompatActivity() {
      *  stacked FULL-WIDTH and tall (bigPhotoButtons). */
     private fun profilePhotoRow(currentRef: String): View {
         profileImageRef = currentRef
+        profileOrigRef = currentRef
         val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         box.addView(tv(Lang.t("change_photo"), 14f, true))
         profilePreview = ImageView(this).apply {
@@ -525,6 +650,9 @@ class MainActivity : AppCompatActivity() {
         makeSquare(profilePreview!!)
         if (currentRef.isNotEmpty()) loadInto(profilePreview!!, currentRef)
         box.addView(profilePreview)
+        profileRemoveBtn = removePhotoBtn { clearProfilePhoto() }
+        profileRemoveBtn?.visibility = if (currentRef.isNotEmpty()) View.VISIBLE else View.GONE
+        box.addView(profileRemoveBtn)
         profilePhotoStatus = tv("", 13f)
         box.addView(profilePhotoStatus)
         box.addView(bigPhotoButtons(
@@ -1719,6 +1847,8 @@ class MainActivity : AppCompatActivity() {
         }
         makeSquare(formPreview!!)
         box.addView(formPreview)
+        formRemoveBtn = removePhotoBtn { clearFormPhoto() }
+        box.addView(formRemoveBtn)
         formPhotoStatus = tv("", 13f)
         box.addView(formPhotoStatus)
         box.addView(bigPhotoButtons(
@@ -2125,6 +2255,10 @@ class MainActivity : AppCompatActivity() {
             Store.sessionEmail = p.optString("email")
             Store.sessionName = p.optString("name")
             Store.sessionRole = p.optString("role")
+            // SECOND ADMIN: a listed email lands in an admin session —
+            // this sign-up completion was the one path missing the
+            // promotion every other flow already had (v1.0.14 audit).
+            if (Store.isAdminEmail(p.optString("email"))) Store.sessionRole = "admin"
             Store.rememberAccount(p.optString("email"))
             Store.pendingJson = null
             toast(Lang.t("welcome"))
@@ -2403,22 +2537,29 @@ class MainActivity : AppCompatActivity() {
      * «الدخول بالجيميل» flow: a 6-digit verification code is sent by REAL
      * email to the chosen Gmail (Mailer), then gmailVerifyView collects
      * it. Real email only: without a configured sending mailbox the flow
-     * refuses honestly and creates nothing. EXCEPTION (v1.0.7): the admin
-     * Gmail routes to the dedicated admin unlock view (adminUnlockView),
-     * where the owner enters his admin password — the old toast-only dead
-     * end is gone.
+     * refuses honestly and creates nothing. EXCEPTION: an ADMIN Gmail —
+     * the primary owner's OR any co-admin on the admins list (v1.0.14) —
+     * routes to the dedicated admin unlock view (adminUnlockView), where
+     * he enters a password — the old toast-only dead end is gone.
      */
     private fun startGmailCodeSignIn(email: String) {
         if (!email.contains("@") || !email.contains(".")) {
             toast(Lang.t("invalid_gmail")); return
         }
-        if (email == ApiConfig.OWNER_NOTIFICATION_EMAIL) {
+        if (Store.isAdminEmail(email)) {
             // Admin picked via Gmail: hint toast, then straight to the
             // admin unlock screen (password field + «دخول الأدمن»).
             toast(Lang.t("admin_use_password"))
-            showRaw(adminUnlockView())
+            showRaw(adminUnlockView(email))
             return
         }
+        beginGmailCodeFlow(email)
+    }
+
+    /** Sends the 6-digit Gmail verification code and opens the verify
+     *  view (the regular «الدخول بالجيميل» path, also offered on the
+     *  co-admin unlock screen for accounts without a password yet). */
+    private fun beginGmailCodeFlow(email: String) {
         if (!requireMailConfigured()) return
         val code = (100000..999999).random().toString()
         Store.pendingJson = JSONObject()
@@ -2430,22 +2571,34 @@ class MainActivity : AppCompatActivity() {
     }
 
     /**
-     * ADMIN UNLOCK (v1.0.7): reached when the owner picks/types his admin
-     * Gmail in the Gmail flow. Shows the admin email, ONE password field
-     * (with the standard eye toggle) and a gold «دخول الأدمن» button.
-     * The password is checked with Store.verifyAdminPassword — the same
-     * check (incl. the owner-directed hash migration) as the top sign-in
-     * form — and a correct password opens the admin session + panel
-     * exactly like that form. A wrong password shows a clear error and
-     * STAYS here. Back returns to the sign-in (account) tab.
+     * ADMIN UNLOCK (v1.0.7; co-admins v1.0.14): reached when an admin
+     * Gmail — the primary owner's OR a co-admin's (any email on the
+     * admins list) — is picked/typed in the Gmail flow. Shows THAT
+     * admin's email, ONE password field (with the standard eye toggle)
+     * and a gold «دخول الأدمن» button; a correct password opens the
+     * admin session + panel. The credential differs by design:
+     *  - PRIMARY: the admin password (Store.verifyAdminPassword — the
+     *    same check, incl. the owner-directed hash migration, as the
+     *    top sign-in form).
+     *  - CO-ADMIN: his OWN account password — never the main admin
+     *    password (the owner's hard rule: the main password stays the
+     *    owner's alone). A legacy unsalted hash is upgraded on success,
+     *    exactly like attemptSignIn.
+     * A co-admin whose account has no password yet (or no account at
+     * all) is told so and gets a «verification code by email» button —
+     * the verify/registration flow grants listed emails the admin
+     * session just like the other sign-in paths, so there is no dead
+     * end. A wrong password shows a clear error and STAYS here. Back
+     * returns to the sign-in (account) tab.
      */
-    private fun adminUnlockView(): View {
+    private fun adminUnlockView(email: String): View {
         val col = column()
         val back = darkBtn("← " + Lang.t("tab_account")); back.setOnClickListener { showTab("account") }
         col.addView(back)
         val c = card()
+        val isPrimary = email == ApiConfig.OWNER_NOTIFICATION_EMAIL
         c.addView(tv(Lang.t("admin_unlock_title"), 18f, true))
-        c.addView(tv(ApiConfig.OWNER_NOTIFICATION_EMAIL, 14f, true, Color.parseColor("#8A6800")))
+        c.addView(tv(email, 14f, true, Color.parseColor("#8A6800")))
         c.addView(tv(Lang.t("admin_use_password"), 13f))
         val pwIn = input(Lang.t("field_password")).apply {
             inputType = android.text.InputType.TYPE_CLASS_TEXT or
@@ -2454,17 +2607,39 @@ class MainActivity : AppCompatActivity() {
         c.addView(passwordRow(pwIn))
         val btn = goldBtn(Lang.t("btn_admin_login"))
         btn.setOnClickListener {
-            if (!Store.verifyAdminPassword(pwIn.text.toString())) {
-                toast(Lang.t("invalid_admin_pw")); return@setOnClickListener
+            val pw = pwIn.text.toString()
+            if (isPrimary) {
+                if (!Store.verifyAdminPassword(pw)) {
+                    toast(Lang.t("invalid_admin_pw")); return@setOnClickListener
+                }
+                Store.sessionEmail = email
+                Store.sessionName = Lang.t("founder_name")
+                Store.sessionRole = "admin"
+            } else {
+                val user = Store.findUser(email)
+                val stored = user?.optString("pwHash") ?: ""
+                if (stored.isEmpty()) {
+                    toast(Lang.t("admin_unlock_use_code")); return@setOnClickListener
+                }
+                if (!verifyPasswordHash(pw, stored)) {
+                    toast(Lang.t("invalid_password")); return@setOnClickListener
+                }
+                // Legacy unsalted hash: upgrade to the salted format.
+                if (!stored.contains(":")) Store.setUserPassword(email, saltedHash(pw))
+                Store.sessionEmail = email
+                Store.sessionName = user?.optString("name") ?: ""
+                Store.sessionRole = "admin"
             }
-            Store.sessionEmail = ApiConfig.OWNER_NOTIFICATION_EMAIL
-            Store.sessionName = Lang.t("founder_name")
-            Store.sessionRole = "admin"
-            Store.rememberAccount(ApiConfig.OWNER_NOTIFICATION_EMAIL)
+            Store.rememberAccount(email)
             toast(Lang.t("welcome"))
             showTab("account")
         }
         c.addView(btn)
+        if (!isPrimary) {
+            val codeBtn = darkBtn(Lang.t("admin_unlock_code_btn"))
+            codeBtn.setOnClickListener { beginGmailCodeFlow(email) }
+            c.addView(codeBtn)
+        }
         col.addView(c)
         return scrollOf(col)
     }
@@ -2657,10 +2832,18 @@ class MainActivity : AppCompatActivity() {
                 val name = nameIn.text.toString().trim()
                 if (name.isEmpty()) { toast(Lang.t("err_fields")); return@setOnClickListener }
                 Store.saveProfile(me, name, phoneIn.text.toString().trim(), profileImageRef)
+                // The photo changed (replaced or cleared): the old saved
+                // crop is now unreferenced — delete it, no orphans.
+                if (profileImageRef != curPhoto) deleteCropTemp(curPhoto)
                 Store.sessionName = name
                 toast(Lang.t("profile_saved"))
                 dialog.dismiss()
                 showTab("account")
+            }
+            dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setOnClickListener {
+                // Cancelling with an unsaved new pick deletes its temp crop.
+                if (profileImageRef != curPhoto) deleteCropTemp(profileImageRef)
+                dialog.dismiss()
             }
         }
         dialog.show()
@@ -2868,6 +3051,11 @@ class MainActivity : AppCompatActivity() {
         profile.addView(frame)
         col.addView(profile)
 
+        // ORDER STATS directly under the profile card (v1.0.14 — moved
+        // UP from the bottom of the tab): period chips + the purchases /
+        // incoming count rows; tapping a row opens the full list.
+        col.addView(ordersStatsBlock(me))
+
         // OWNER ONLY: collected-commission totals are visible exclusively to
         // the owner account (Ahmed Hamdan) — hidden from traders and buyers.
         if (me == ApiConfig.OWNER_EMAIL || Store.sessionRole == "admin") {
@@ -2885,13 +3073,17 @@ class MainActivity : AppCompatActivity() {
             col.addView(adminPanel())
         }
 
-        // ACTION ICONS ROW (v1.0.11 — owner's exact order; each action
-        // is its OWN icon+label button):
+        // ACTION ICONS ROW at the VERY BOTTOM of the tab (v1.0.11 order;
+        // moved to the bottom in v1.0.14; each action is its OWN
+        // icon+label button):
         // 1) 🔑 «تغيير كلمة السر» — opens showChangePasswordDialog();
         //    the form NEVER sits open in this tab.
-        // 2) 🔄 «التحقق من التحديثات» — manual update check (v1.0.9):
-        //    always reports visibly, no silent path.
+        // 2) 🔄 «التحديثات» — manual update check (v1.0.9; label shortened
+        //    in v1.0.14): always reports visibly, no silent path.
         // 3) 🚪 «تسجيل الخروج» — LAST.
+        // All three share ONE FIXED height and the label stays on ONE
+        // line (ellipsized, never wrapped), so the row is perfectly
+        // even — the old two-line updates label grew the middle button.
         val actions = card()
         val actRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         fun actBtn(icon: String, label: String): Button = Button(this).apply {
@@ -2900,9 +3092,12 @@ class MainActivity : AppCompatActivity() {
             background = GradientDrawable().apply {
                 setColor(Color.parseColor("#2A2118")); cornerRadius = dp(10).toFloat()
             }
-            setPadding(dp(6), dp(10), dp(6), dp(10))
+            setPadding(dp(6), dp(8), dp(6), dp(8))
+            maxLines = 2
+            ellipsize = android.text.TextUtils.TruncateAt.END
+            gravity = Gravity.CENTER
             layoutParams = LinearLayout.LayoutParams(
-                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                0, dp(64), 1f)
                 .apply { setMargins(dp(3), dp(2), dp(3), dp(2)) }
         }
         if (Store.sessionRole != "admin") {
@@ -2918,12 +3113,6 @@ class MainActivity : AppCompatActivity() {
         actRow.addView(outBtn)
         actions.addView(actRow)
         col.addView(actions)
-
-        // ORDER STATS at the very BOTTOM of the tab (v1.0.11): the two
-        // always-open order lists are gone — notifications already
-        // alert the user; here he gets counts at a glance per period,
-        // and tapping a row opens the full list (ordersListView).
-        col.addView(ordersStatsBlock(me))
         return scrollOf(col)
     }
 
@@ -4058,18 +4247,23 @@ class MainActivity : AppCompatActivity() {
         val qtyIn = input(Lang.t("field_qty"), numeric = true).apply { setText(l.optInt("qty").toString()) }; c.addView(qtyIn)
         val cityIn = input(Lang.t("field_city")).apply { setText(l.optString("city")) }; c.addView(cityIn)
         // CHANGE PHOTO: camera / file picker, prefilled with the current
-        // photo. Saving only replaces the image when a new one was picked.
+        // photo. Saving replaces the image when a new one was picked, and
+        // removes it when the admin cleared it (editPhotoCleared, v1.0.14).
         c.addView(editPhotoRow(l.optString("image")))
         val save = goldBtn(Lang.t("btn_save"))
         save.setOnClickListener {
             val newImage = editImageRef
+            val oldImage = l.optString("image")
             Store.update("listings", id) {
                 it.put("title", titleIn.text.toString().trim())
                 it.put("price", priceIn.text.toString().toDoubleOrNull() ?: l.optDouble("price"))
                 it.put("qty", qtyIn.text.toString().toIntOrNull() ?: l.optInt("qty"))
                 it.put("city", cityIn.text.toString().trim())
                 if (newImage.isNotEmpty()) it.put("image", newImage)
+                else if (editPhotoCleared) it.put("image", "")
             }
+            // Replaced or cleared: the old photo's crop file is orphaned.
+            if (newImage.isNotEmpty() || editPhotoCleared) deleteCropTemp(oldImage)
             toast(Lang.t("saved_msg"))
             showTab("account")
         }
