@@ -409,6 +409,16 @@ class MainActivity : AppCompatActivity() {
         }
         field.layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
             .apply { setMargins(0, dp(4), 0, dp(8)) }
+        // Text side (owner request, v1.0.9): the hint («كلمة السر») AND
+        // the typed password sit on the RIGHT in Arabic and on the LEFT
+        // in the LTR languages — driven by the UI language (Lang.code),
+        // never the device locale. ABSOLUTE gravity (RIGHT/LEFT, not
+        // START/END) so the row's pinned layout direction cannot flip
+        // it; the password dots grow from that side and the cursor and
+        // selection follow it. Applies to every password field, since
+        // they all funnel through this one helper.
+        field.gravity = Gravity.CENTER_VERTICAL or
+            if (Lang.code == "ar") Gravity.RIGHT else Gravity.LEFT
         var shown = false
         val eye = Button(this).apply {
             text = "👁"
