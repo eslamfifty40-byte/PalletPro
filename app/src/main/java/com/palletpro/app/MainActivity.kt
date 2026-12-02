@@ -1178,9 +1178,11 @@ class MainActivity : AppCompatActivity() {
             }
             if (key == "developer") {
                 // «التواصل بالمطور»: an ACTION item, not a tab — the real
-                // WhatsApp app icon (vector asset ic_whatsapp: green rounded
-                // square + white glyph, not an emoji) opens the developer's
-                // WhatsApp chat directly. Rendered at dp(29) — the same slot
+                // WhatsApp app icon (ic_whatsapp PNG in drawable-nodpi:
+                // processed from the OWNER'S OWN icon image — cropped to
+                // the green square with transparent rounded corners; the
+                // v1.0.13 vector redraw never matched it) opens the
+                // developer's WhatsApp chat directly. Rendered at dp(29) — the same slot
                 // size as the 29sp emoji glyphs — centered in the same fixed
                 // box as every other icon. It is deliberately NOT registered
                 // in navItems, so updateNavStyles() can never paint it as
@@ -1265,7 +1267,37 @@ class MainActivity : AppCompatActivity() {
         notifBadge.visibility = if (n > 0) View.VISIBLE else View.GONE
     }
 
+    /**
+     * SESSION/ADMIN RECONCILIATION (v1.0.15): keeps the persisted
+     * session role in lockstep with the LIVE admins list, in both
+     * directions, so a co-admin's presentation can never drift:
+     *  - PROMOTE: the signed-in email IS on the admins list but the
+     *    persisted role is stale — he was added as co-admin WHILE
+     *    signed in as trader/buyer, or the session was restored from
+     *    an older build whose sign-in path missed the promotion.
+     *    Without this, the admin panel (gated live) renders while the
+     *    Account header badge still shows his old role and role gates
+     *    disagree. The session becomes "admin".
+     *  - DEMOTE: the role says "admin" but the email is no longer
+     *    listed (a removed co-admin) -> fall back to the account's
+     *    own role, so no admin labeling survives anywhere.
+     * Every interactive sign-in path already promotes listed emails
+     * (v1.0.14 audit); this covers the restored/stale-session case.
+     * Runs at the top of showTab — i.e. before EVERY tab render — and
+     * from accountView (also reached via showRaw fallbacks).
+     */
+    private fun reconcileAdminSessionRole() {
+        val me = Store.sessionEmail ?: return
+        if (Store.isAdminEmail(me)) {
+            if (Store.sessionRole != "admin") Store.sessionRole = "admin"
+        } else if (Store.sessionRole == "admin") {
+            Store.sessionRole = Store.findUser(me)?.optString("role")
+                ?.takeIf { it == "trader" || it == "buyer" }
+        }
+    }
+
     private fun showTab(key: String) {
+        reconcileAdminSessionRole()
         currentTab = key
         updateNavStyles()
         backAction = null
@@ -2987,13 +3019,12 @@ class MainActivity : AppCompatActivity() {
             return scrollOf(col)
         }
 
-        // A co-admin REMOVED from the admins list loses admin immediately:
-        // demote a stale persisted "admin" session role back to the
-        // account's own role so no admin labeling survives anywhere.
-        if (Store.sessionRole == "admin" && !isAdminSession()) {
-            Store.sessionRole = Store.findUser(me)?.optString("role")
-                ?.takeIf { it == "trader" || it == "buyer" }
-        }
+        // The persisted session role is reconciled with the LIVE admins
+        // list (v1.0.15): a removed co-admin is demoted immediately, and
+        // a listed co-admin with a stale persisted role is promoted —
+        // so the header badge below («صاحب التطبيق (أدمن)») and the
+        // panel always agree. (Also runs in showTab before every render.)
+        reconcileAdminSessionRole()
 
         // PROFILE CARD (v1.0.11 — owner's layout): the photo ALONE,
         // CENTERED, SQUARE and LARGE; directly under it the NAME
