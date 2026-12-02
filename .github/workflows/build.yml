@@ -21,39 +21,39 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Generate release keystore
+      - name: Restore fixed release keystore
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
         run: |
-          keytool -genkeypair -v -keystore "$RUNNER_TEMP/palletpro.jks" \
-            -alias palletpro -keyalg RSA -keysize 2048 -validity 10000 \
-            -storepass palletpro123 -keypass palletpro123 \
-            -dname "CN=PALLET PRO, O=Ahmed Hamdan Pallets, C=FR"
+          echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/palletpro-release.p12"
+          ls -la "$RUNNER_TEMP/palletpro-release.p12"
 
       - name: Build release APK
         env:
-          PALLET_KEYSTORE: ${{ runner.temp }}/palletpro.jks
-          PALLET_KEYSTORE_PASS: palletpro123
-          PALLET_KEY_ALIAS: palletpro
-          PALLET_KEY_PASS: palletpro123
+          PALLET_KEYSTORE: ${{ runner.temp }}/palletpro-release.p12
+          PALLET_KEYSTORE_PASS: ${{ secrets.KEYSTORE_PASSWORD }}
+          PALLET_KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          PALLET_KEY_PASS: ${{ secrets.KEY_PASSWORD }}
         run: |
           chmod +x gradlew
           ./gradlew assembleRelease --stacktrace
-          cp app/build/outputs/apk/release/app-release.apk PalletPro-v1.0.2.apk
+          cp app/build/outputs/apk/release/app-release.apk PalletPro-v1.0.3.apk
           cp app/build/outputs/apk/release/app-release.apk PalletPro.apk
-          ls -la PalletPro-v1.0.2.apk PalletPro.apk
+          ls -la PalletPro-v1.0.3.apk PalletPro.apk
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: PalletPro-v1.0.2-apk
+          name: PalletPro-v1.0.3-apk
           path: |
-            PalletPro-v1.0.2.apk
+            PalletPro-v1.0.3.apk
             PalletPro.apk
 
-      - name: Publish GitHub Release v1.0.2
+      - name: Publish GitHub Release v1.0.3
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.0.2
-          name: PALLET PRO v1.0.2
+          tag_name: v1.0.3
+          name: PALLET PRO v1.0.3
           files: |
-            PalletPro-v1.0.2.apk
+            PalletPro-v1.0.3.apk
             PalletPro.apk

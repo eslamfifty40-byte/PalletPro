@@ -6,3 +6,5 @@ local.properties
 .idea/
 captures/
 *.jks
+*.p12
+signing-backup/

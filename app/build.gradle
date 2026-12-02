@@ -11,17 +11,19 @@ android {
         applicationId "com.palletpro.app"
         minSdk 24
         targetSdk 35
-        versionCode 3
-        versionName "1.0.2"
+        versionCode 4
+        versionName "1.0.3"
     }
 
     signingConfigs {
         release {
-            // In CI the workflow generates a keystore and passes these env vars.
+            // In CI the workflow restores the ONE fixed release keystore
+            // (PKCS12, from GitHub secrets) and passes these env vars.
             // Locally (no env vars) the release build is left unsigned.
             def ksPath = System.getenv("PALLET_KEYSTORE")
             if (ksPath) {
                 storeFile file(ksPath)
+                storeType "PKCS12"
                 storePassword System.getenv("PALLET_KEYSTORE_PASS")
                 keyAlias System.getenv("PALLET_KEY_ALIAS")
                 keyPassword System.getenv("PALLET_KEY_PASS")
