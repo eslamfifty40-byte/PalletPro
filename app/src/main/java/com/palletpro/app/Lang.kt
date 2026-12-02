@@ -16,9 +16,9 @@ object Lang {
 
     private val ar = mapOf(
         "tab_home" to "الرئيسية", "tab_market" to "السوق", "tab_requests" to "طلبات الشراء",
-        "tab_notifs" to "الإشعارات", "tab_account" to "حسابي",
+        "tab_notifs" to "الإشعارات", "tab_account" to "حسابي", "back" to "رجوع",
         "company" to "شركة أحمد حمدان للبليتات الخشب — فرنسا",
-        "founder_name" to "أحمد حمدان شعيب",
+        "founder_name" to "أحمد حمدان محمد شعيب",
         "founder_title" to "رجل أعمال مصري في فرنسا، وصاحب شركة متخصصة في البليتات الخشب",
         "founder_bio" to "بدأ بالشغل والجدية، وبنى اسمه بالثقة والالتزام بالمواعيد وجودة الشغل. اشتغل بإيده وبنى شركته بنفسه في الغربة، واسمه معروف بالجدية والالتزام وجودة الشغل. كلمته عهد، وشغله بيتكلم عنه.",
         "slogan" to "شعاره: شغل نضيف، وكلمة تتحترم",
@@ -66,6 +66,8 @@ object Lang {
         "role_admin" to "صاحب التطبيق (أدمن)", "field_admin_pw" to "كلمة سر الأدمن",
         "invalid_admin_pw" to "كلمة سر الأدمن غلط", "admin_panel" to "لوحة تحكم الأدمن",
         "admin_mailbox" to "بريد الإشعارات والأكواد:",
+        "perm_title" to "أذونات التطبيق", "perm_msg" to "عشان التطبيق يشتغل كويس هيطلب منك: الإشعارات (لما ينزل شغل جديد أو توصلك طلبات)، الكاميرا (لتصوير البليتات)، الموقع (عشان نوريك الأقرب ليك)، والملفات/الصور (لرفع صور منتجاتك). تقدر ترفض أي إذن والتطبيق هيكمل عادي.", "perm_continue" to "متابعة", "all_france" to "كل فرنسا", "city_filter" to "المدينة:", "near_you" to "بالقرب منك", "km_away" to "≈ %1$d كم منك", "my_city" to "موقعك:", "update_title" to "يوجد تحديث جديد", "update_msg" to "نسخة جديدة من PALLET PRO متاحة: %1$s", "update_now" to "تحديث الآن", "update_later" to "لاحقًا", "update_downloading" to "جارٍ تنزيل التحديث...", "update_failed" to "فشل تنزيل التحديث — حاول تاني",
+        "invalid_admin_email" to "دخول الأدمن مسموح بس من بريد التطبيق الرسمي palletpro.france@gmail.com", "profits_title" to "أرباحي", "profit_pending" to "عمولات معلّقة (لسه ما اتحررتش):", "deals_pending" to "صفقات بانتظار موافقتي", "deals_completed" to "صفقات مكتملة / محرّرة", "status_cancelled" to "ملغي / مرفوض", "btn_cancel_order" to "إلغاء / رفض الطلب", "order_cancelled_msg" to "تم إلغاء الطلب", "n_order_cancelled" to "ألغت الإدارة طلبك:", "moderation" to "إدارة المحتوى", "btn_edit" to "تعديل", "btn_delete" to "حذف", "edit_listing" to "تعديل العرض", "edit_request" to "تعديل طلب الشراء", "btn_save" to "حفظ", "saved_msg" to "تم الحفظ", "deleted_msg" to "تم الحذف", "pm_type" to "نوع طريقة الدفع:", "pm_type_bank" to "حساب بنكي", "pm_type_transfer" to "رقم تحويل", "pm_type_paypal" to "PayPal", "pm_type_cash" to "كاش", "pm_bank_details" to "اسم البنك · اسم صاحب الحساب · IBAN / رقم الحساب", "pm_transfer_details" to "رقم الموبايل / المحفظة للتحويل", "pm_paypal_details" to "بريد PayPal", "pm_cash_details" to "تفاصيل الدفع الكاش",
         "payment_methods" to "طرق الدفع", "pm_name" to "اسم الطريقة (مثال: تحويل بنكي)",
         "pm_details" to "التفاصيل (IBAN / رقم الحساب)", "pm_instructions" to "تعليمات الدفع",
         "pm_add" to "إضافة طريقة دفع", "pm_active" to "مفعّلة", "pm_inactive" to "موقوفة",
@@ -98,9 +100,9 @@ object Lang {
 
     private val en = mapOf(
         "tab_home" to "Home", "tab_market" to "Market", "tab_requests" to "Buy requests",
-        "tab_notifs" to "Notifications", "tab_account" to "Account",
+        "tab_notifs" to "Notifications", "tab_account" to "Account", "back" to "Back",
         "company" to "Ahmed Hamdan Wooden Pallets Co. — France",
-        "founder_name" to "Ahmed Hamdan Shoaib",
+        "founder_name" to "Ahmed Hamdan Mohamed Shoaib",
         "founder_title" to "Egyptian businessman in France, owner of a wooden pallet company",
         "founder_bio" to "He started with hard work and seriousness, and built his name on trust, punctuality and quality. He built his company himself abroad; his name stands for reliability and quality work. His word is a promise, and his work speaks for him.",
         "slogan" to "His motto: clean work, and a word that is respected",
@@ -148,6 +150,8 @@ object Lang {
         "role_admin" to "App owner (Admin)", "field_admin_pw" to "Admin password",
         "invalid_admin_pw" to "Wrong admin password", "admin_panel" to "Admin dashboard",
         "admin_mailbox" to "Notifications & codes mailbox:",
+        "perm_title" to "App permissions", "perm_msg" to "To work well, the app will ask for: Notifications (new listings and orders), Camera (photograph your pallets), Location (to show what is near you), and Files/Photos (to upload product images). You can deny any of them and the app keeps working.", "perm_continue" to "Continue", "all_france" to "All France", "city_filter" to "City:", "near_you" to "Near you", "km_away" to "≈ %1$d km away", "my_city" to "Your location:", "update_title" to "Update available", "update_msg" to "A new PALLET PRO version is available: %1$s", "update_now" to "Update now", "update_later" to "Later", "update_downloading" to "Downloading update...", "update_failed" to "Update download failed — try again",
+        "invalid_admin_email" to "Admin sign-in is only allowed from the app official Gmail palletpro.france@gmail.com", "profits_title" to "My profits", "profit_pending" to "Pending commissions (not yet released):", "deals_pending" to "Deals awaiting my approval", "deals_completed" to "Completed / released deals", "status_cancelled" to "Cancelled / rejected", "btn_cancel_order" to "Cancel / reject order", "order_cancelled_msg" to "Order cancelled", "n_order_cancelled" to "The admin cancelled your order:", "moderation" to "Moderation", "btn_edit" to "Edit", "btn_delete" to "Delete", "edit_listing" to "Edit listing", "edit_request" to "Edit buy request", "btn_save" to "Save", "saved_msg" to "Saved", "deleted_msg" to "Deleted", "pm_type" to "Payment method type:", "pm_type_bank" to "Bank account", "pm_type_transfer" to "Transfer number", "pm_type_paypal" to "PayPal", "pm_type_cash" to "Cash", "pm_bank_details" to "Bank name · Account holder · IBAN / account number", "pm_transfer_details" to "Phone / wallet number for transfers", "pm_paypal_details" to "PayPal email", "pm_cash_details" to "Cash payment details",
         "payment_methods" to "Payment methods", "pm_name" to "Method name (e.g. Bank transfer)",
         "pm_details" to "Details (IBAN / account number)", "pm_instructions" to "Payment instructions",
         "pm_add" to "Add payment method", "pm_active" to "Active", "pm_inactive" to "Inactive",
@@ -180,9 +184,9 @@ object Lang {
 
     private val fr = mapOf(
         "tab_home" to "Accueil", "tab_market" to "Marché", "tab_requests" to "Demandes",
-        "tab_notifs" to "Notifications", "tab_account" to "Compte",
+        "tab_notifs" to "Notifications", "tab_account" to "Compte", "back" to "Retour",
         "company" to "Société Ahmed Hamdan — Palettes en bois, France",
-        "founder_name" to "Ahmed Hamdan Shoaib",
+        "founder_name" to "Ahmed Hamdan Mohamed Shoaib",
         "founder_title" to "Homme d'affaires égyptien en France, propriétaire d'une société de palettes en bois",
         "founder_bio" to "Il a commencé par le travail et le sérieux, et a bâti son nom sur la confiance, la ponctualité et la qualité. Il a construit son entreprise lui-même à l'étranger ; son nom est synonyme de sérieux et de qualité. Sa parole est un engagement, et son travail parle pour lui.",
         "slogan" to "Sa devise : un travail propre, et une parole respectée",
@@ -230,6 +234,8 @@ object Lang {
         "role_admin" to "Propriétaire (Admin)", "field_admin_pw" to "Mot de passe admin",
         "invalid_admin_pw" to "Mot de passe admin incorrect", "admin_panel" to "Tableau de bord admin",
         "admin_mailbox" to "Boîte notifications et codes :",
+        "perm_title" to "Autorisations", "perm_msg" to "Pour bien fonctionner, l'app demandera : Notifications (nouvelles annonces et commandes), Appareil photo (photographier vos palettes), Localisation (afficher ce qui est près de vous) et Fichiers/Photos (importer vos images). Vous pouvez tout refuser, l'app continuera de fonctionner.", "perm_continue" to "Continuer", "all_france" to "Toute la France", "city_filter" to "Ville :", "near_you" to "Près de vous", "km_away" to "≈ %1$d km", "my_city" to "Votre position :", "update_title" to "Mise à jour disponible", "update_msg" to "Une nouvelle version de PALLET PRO est disponible : %1$s", "update_now" to "Mettre à jour", "update_later" to "Plus tard", "update_downloading" to "Téléchargement de la mise à jour...", "update_failed" to "Échec du téléchargement — réessayez",
+        "invalid_admin_email" to "La connexion admin n'est autorisée qu'avec le Gmail officiel palletpro.france@gmail.com", "profits_title" to "Mes bénéfices", "profit_pending" to "Commissions en attente (non libérées) :", "deals_pending" to "Transactions en attente de mon approbation", "deals_completed" to "Transactions terminées / libérées", "status_cancelled" to "Annulée / rejetée", "btn_cancel_order" to "Annuler / rejeter la commande", "order_cancelled_msg" to "Commande annulée", "n_order_cancelled" to "L'admin a annulé votre commande :", "moderation" to "Modération", "btn_edit" to "Modifier", "btn_delete" to "Supprimer", "edit_listing" to "Modifier l'annonce", "edit_request" to "Modifier la demande d'achat", "btn_save" to "Enregistrer", "saved_msg" to "Enregistré", "deleted_msg" to "Supprimé", "pm_type" to "Type de moyen de paiement :", "pm_type_bank" to "Compte bancaire", "pm_type_transfer" to "Numéro de transfert", "pm_type_paypal" to "PayPal", "pm_type_cash" to "Espèces", "pm_bank_details" to "Banque · Titulaire · IBAN / numéro de compte", "pm_transfer_details" to "Numéro de téléphone / portefeuille", "pm_paypal_details" to "E-mail PayPal", "pm_cash_details" to "Détails du paiement en espèces",
         "payment_methods" to "Moyens de paiement", "pm_name" to "Nom du moyen (ex. virement bancaire)",
         "pm_details" to "Détails (IBAN / compte)", "pm_instructions" to "Instructions de paiement",
         "pm_add" to "Ajouter un moyen de paiement", "pm_active" to "Actif", "pm_inactive" to "Inactif",
@@ -262,9 +268,9 @@ object Lang {
 
     private val it = mapOf(
         "tab_home" to "Home", "tab_market" to "Mercato", "tab_requests" to "Richieste",
-        "tab_notifs" to "Notifiche", "tab_account" to "Account",
+        "tab_notifs" to "Notifiche", "tab_account" to "Account", "back" to "Indietro",
         "company" to "Ahmed Hamdan — Pallet in legno, Francia",
-        "founder_name" to "Ahmed Hamdan Shoaib",
+        "founder_name" to "Ahmed Hamdan Mohamed Shoaib",
         "founder_title" to "Imprenditore egiziano in Francia, proprietario di un'azienda di pallet in legno",
         "founder_bio" to "Ha iniziato con il lavoro e la serietà, e ha costruito il suo nome sulla fiducia, la puntualità e la qualità. Ha costruito la sua azienda da solo all'estero; il suo nome è sinonimo di affidabilità e qualità. La sua parola è una promessa, e il suo lavoro parla per lui.",
         "slogan" to "Il suo motto: lavoro pulito, e una parola rispettata",
@@ -312,6 +318,8 @@ object Lang {
         "role_admin" to "Proprietario (Admin)", "field_admin_pw" to "Password admin",
         "invalid_admin_pw" to "Password admin errata", "admin_panel" to "Pannello admin",
         "admin_mailbox" to "Casella notifiche e codici:",
+        "perm_title" to "Autorizzazioni app", "perm_msg" to "Per funzionare bene, l'app chiederà: Notifiche (nuovi annunci e ordini), Fotocamera (fotografare i pallet), Posizione (mostrare ciò che è vicino a te) e File/Foto (caricare le immagini dei prodotti). Puoi rifiutare qualsiasi autorizzazione e l'app continuerà a funzionare.", "perm_continue" to "Continua", "all_france" to "Tutta la Francia", "city_filter" to "Città:", "near_you" to "Vicino a te", "km_away" to "≈ %1$d km da te", "my_city" to "La tua posizione:", "update_title" to "Aggiornamento disponibile", "update_msg" to "È disponibile una nuova versione di PALLET PRO: %1$s", "update_now" to "Aggiorna ora", "update_later" to "Più tardi", "update_downloading" to "Download dell'aggiornamento...", "update_failed" to "Download non riuscito — riprova",
+        "invalid_admin_email" to "L'accesso admin è consentito solo dalla Gmail ufficiale palletpro.france@gmail.com", "profits_title" to "I miei profitti", "profit_pending" to "Commissioni in sospeso (non ancora liberate):", "deals_pending" to "Affari in attesa della mia approvazione", "deals_completed" to "Affari completati / liberati", "status_cancelled" to "Annullato / rifiutato", "btn_cancel_order" to "Annulla / rifiuta ordine", "order_cancelled_msg" to "Ordine annullato", "n_order_cancelled" to "L'amministratore ha annullato il tuo ordine:", "moderation" to "Moderazione", "btn_edit" to "Modifica", "btn_delete" to "Elimina", "edit_listing" to "Modifica annuncio", "edit_request" to "Modifica richiesta d'acquisto", "btn_save" to "Salva", "saved_msg" to "Salvato", "deleted_msg" to "Eliminato", "pm_type" to "Tipo di metodo di pagamento:", "pm_type_bank" to "Conto bancario", "pm_type_transfer" to "Numero di trasferimento", "pm_type_paypal" to "PayPal", "pm_type_cash" to "Contanti", "pm_bank_details" to "Banca · Intestatario · IBAN / numero di conto", "pm_transfer_details" to "Numero di telefono / wallet per i trasferimenti", "pm_paypal_details" to "Email PayPal", "pm_cash_details" to "Dettagli pagamento in contanti",
         "payment_methods" to "Metodi di pagamento", "pm_name" to "Nome metodo (es. bonifico bancario)",
         "pm_details" to "Dettagli (IBAN / conto)", "pm_instructions" to "Istruzioni di pagamento",
         "pm_add" to "Aggiungi metodo di pagamento", "pm_active" to "Attivo", "pm_inactive" to "Inattivo",

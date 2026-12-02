@@ -203,6 +203,27 @@ object Store {
         get() = prefs.getString("lang", "ar") ?: "ar"
         set(v) { prefs.edit().putString("lang", v).apply() }
 
+    /** First-launch runtime-permission flow has been shown. */
+    var permsAsked: Boolean
+        get() = prefs.getBoolean("perms_asked", false)
+        set(v) { prefs.edit().putBoolean("perms_asked", v).apply() }
+
+    /** Persisted city filter for Market / Buy-requests ("" = All France). */
+    var cityFilter: String
+        get() = prefs.getString("city_filter", "") ?: ""
+        set(v) { prefs.edit().putString("city_filter", v).apply() }
+
+    /** Last detected user location (0.0 = unknown). */
+    var userLat: Double
+        get() = prefs.getFloat("user_lat", 0f).toDouble()
+        set(v) { prefs.edit().putFloat("user_lat", v.toFloat()).apply() }
+    var userLon: Double
+        get() = prefs.getFloat("user_lon", 0f).toDouble()
+        set(v) { prefs.edit().putFloat("user_lon", v.toFloat()).apply() }
+    var userCity: String
+        get() = prefs.getString("user_city", "") ?: ""
+        set(v) { prefs.edit().putString("user_city", v).apply() }
+
     fun signOut() {
         prefs.edit().remove("session_email").remove("session_name").remove("session_role").apply()
     }
@@ -240,11 +261,11 @@ object Store {
     // ---------- seed data (user's own pallet photos, real France price ranges) ----------
     private fun seed() {
         val seller = "hamdan@palletpro.fr"
-        registerUser("Ahmed Hamdan", seller, "trader")
+        registerUser("Ahmed Hamdan Mohamed Shoaib", seller, "trader")
         fun listing(title: String, type: String, price: Double, qty: Int, city: String, img: String,
                     mode: String = "piece", tiers: List<Tier> = emptyList()) {
             val o = JSONObject()
-                .put("sellerEmail", seller).put("sellerName", "Ahmed Hamdan")
+                .put("sellerEmail", seller).put("sellerName", "Ahmed Hamdan Mohamed Shoaib")
                 .put("title", title).put("type", type).put("price", price)
                 .put("qty", qty).put("city", city).put("image", img)
                 .put("desc", "").put("pricingMode", mode)

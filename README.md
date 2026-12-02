@@ -20,3 +20,15 @@ Native Android app for the **Ahmed Hamdan** wooden-pallet marketplace in France.
 
 Build: `./gradlew assembleRelease` — CI (GitHub Actions) builds the signed APK
 and publishes it to the **v1.0** release.
+
+## Permanent download link
+
+Every release ships the APK twice: versioned (`PalletPro-vX.Y.Z.apk`) and with
+the constant name **`PalletPro.apk`**. The constant asset makes this a
+permanent address that always serves the newest release's APK — never change
+it in future releases:
+
+https://github.com/eslamfifty40-byte/PalletPro/releases/latest/download/PalletPro.apk
+
+The in-app updater checks the version via the GitHub `releases/latest` API
+and downloads updates from this same permanent address.

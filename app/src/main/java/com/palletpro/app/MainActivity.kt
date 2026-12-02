@@ -1,6 +1,9 @@
 package com.palletpro.app
 
 import android.Manifest
+import android.app.AlertDialog
+import android.location.Geocoder
+import android.location.LocationManager
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -26,21 +29,30 @@ import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.ProgressBar
 import android.widget.RadioButton
 import android.widget.RadioGroup
 import android.widget.ScrollView
 import android.widget.Spinner
 import android.widget.TextView
 import android.widget.Toast
+import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.FileProvider
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import org.json.JSONObject
+import java.io.FileOutputStream
+import java.net.HttpURLConnection
+import java.net.URL
 import java.io.File
 
 class MainActivity : AppCompatActivity() {
 
     private lateinit var content: FrameLayout
+    private lateinit var backBar: LinearLayout
+    private var backAction: (() -> Unit)? = null
     private lateinit var notifBadge: TextView
     private var currentTab = "home"
     private var langInitDone = false
@@ -70,7 +82,87 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private val notifPermLauncher = registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
+    // First-launch permission chain — each step continues whatever the
+    // result (denial is graceful, the app keeps working):
+    // notifications -> camera -> location -> files/media.
+    private val mediaPermLauncher = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
+        Store.permsAsked = true
+        detectLocation()
+    }
+    private val locationPermLauncher = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        requestMediaPermission()
+    }
+    private val cameraPermLauncher = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
+        requestLocationPermission()
+    }
+    private val notifPermLauncher = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
+        requestCameraPermission()
+    }
+
+    private fun hasPerm(perm: String): Boolean =
+        checkSelfPermission(perm) == PackageManager.PERMISSION_GRANTED
+
+    private fun requestCameraPermission() {
+        if (hasPerm(Manifest.permission.CAMERA)) requestLocationPermission()
+        else cameraPermLauncher.launch(Manifest.permission.CAMERA)
+    }
+
+    private fun requestLocationPermission() {
+        if (hasPerm(Manifest.permission.ACCESS_FINE_LOCATION) ||
+            hasPerm(Manifest.permission.ACCESS_COARSE_LOCATION)) requestMediaPermission()
+        else locationPermLauncher.launch(arrayOf(
+            Manifest.permission.ACCESS_FINE_LOCATION,
+            Manifest.permission.ACCESS_COARSE_LOCATION))
+    }
+
+    private fun requestMediaPermission() {
+        val perm = if (Build.VERSION.SDK_INT >= 33) Manifest.permission.READ_MEDIA_IMAGES
+            else Manifest.permission.READ_EXTERNAL_STORAGE
+        if (hasPerm(perm)) {
+            Store.permsAsked = true
+            detectLocation()
+        } else mediaPermLauncher.launch(perm)
+    }
+
+    private fun startPermissionFlow() {
+        if (Store.permsAsked) { detectLocation(); return }
+        AlertDialog.Builder(this)
+            .setTitle(Lang.t("perm_title"))
+            .setMessage(Lang.t("perm_msg"))
+            .setPositiveButton(Lang.t("perm_continue")) { _, _ ->
+                if (Build.VERSION.SDK_INT >= 33 && !hasPerm(Manifest.permission.POST_NOTIFICATIONS)) {
+                    notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                } else requestCameraPermission()
+            }
+            .setNegativeButton(Lang.t("update_later")) { _, _ -> Store.permsAsked = true }
+            .show()
+    }
+
+    /** Best-effort location: last known fix -> nearest known city (table),
+     *  with a Geocoder fallback for the exact locality label. Never blocks. */
+    private fun detectLocation() {
+        try {
+            if (!hasPerm(Manifest.permission.ACCESS_FINE_LOCATION) &&
+                !hasPerm(Manifest.permission.ACCESS_COARSE_LOCATION)) return
+            val lm = getSystemService(android.content.Context.LOCATION_SERVICE) as LocationManager
+            val loc = listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER)
+                .mapNotNull { prov -> try { lm.getLastKnownLocation(prov) } catch (e: Exception) { null } }
+                .maxByOrNull { it.time } ?: return
+            Store.userLat = loc.latitude
+            Store.userLon = loc.longitude
+            val near = Geo.nearestCity(loc.latitude, loc.longitude)
+            if (near != null && near.second < 80) Store.userCity = near.first
+            Thread {
+                try {
+                    val g = Geocoder(this, java.util.Locale.getDefault())
+                    @Suppress("DEPRECATION")
+                    val res = g.getFromLocation(loc.latitude, loc.longitude, 1)
+                    val city = res?.firstOrNull()?.locality
+                    if (!city.isNullOrEmpty()) Store.userCity = city
+                } catch (e: Exception) { /* table result already stored */ }
+            }.start()
+        } catch (e: Exception) { /* location is optional */ }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -94,17 +186,30 @@ class MainActivity : AppCompatActivity() {
             layoutDirection = if (Lang.code == "ar") View.LAYOUT_DIRECTION_RTL else View.LAYOUT_DIRECTION_LTR
         }
         root.addView(buildHeader())
+        root.addView(buildBackBar())
         content = FrameLayout(this)
         root.addView(content, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
         root.addView(buildNav())
         setContentView(root)
 
+        // Hardware/gesture back follows the same path as the on-screen
+        // back arrow whenever an inner screen is showing.
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                if (::backBar.isInitialized && backBar.visibility == View.VISIBLE && backAction != null) {
+                    backAction?.invoke()
+                } else {
+                    isEnabled = false
+                    onBackPressedDispatcher.onBackPressed()
+                }
+            }
+        })
         createNotifChannel()
-        if (Build.VERSION.SDK_INT >= 33 &&
-            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
-            notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-        }
         showTab("home")
+        // First-launch permission flow (with in-app explanation).
+        startPermissionFlow()
+        // Quiet in-app update check against GitHub Releases (background thread).
+        checkForUpdate()
     }
 
     // ---------------- UI helpers ----------------
@@ -188,23 +293,66 @@ class MainActivity : AppCompatActivity() {
     private fun toast(msg: String) = Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
 
     // ---------------- header & nav ----------------
+    private fun statusBarHeightPx(): Int {
+        val id = resources.getIdentifier("status_bar_height", "dimen", "android")
+        return if (id != 0) resources.getDimensionPixelSize(id) else 0
+    }
+
     private fun buildHeader(): View {
+        // The header always clears the status bar: its top padding is the
+        // status-bar height (or the live window inset, whichever is larger)
+        // plus comfortable spacing, so the logo, the "PALLET PRO" title and
+        // the language selector are never clipped or overlapped.
         val bar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(10), dp(8), dp(10), dp(8))
+            setPadding(dp(12), statusBarHeightPx() + dp(10), dp(12), dp(10))
             setBackgroundColor(Color.parseColor("#14100B"))
+        }
+        ViewCompat.setOnApplyWindowInsetsListener(bar) { v, insets ->
+            val sysTop = insets.getInsets(WindowInsetsCompat.Type.statusBars()).top
+            v.setPadding(dp(12), maxOf(sysTop, statusBarHeightPx()) + dp(10), dp(12), dp(10))
+            insets
         }
         val logo = ImageView(this).apply {
             setImageResource(R.drawable.logo_full)
-            layoutParams = LinearLayout.LayoutParams(dp(44), dp(44))
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            layoutParams = LinearLayout.LayoutParams(dp(42), dp(42))
         }
         bar.addView(logo)
-        bar.addView(tv("PALLET PRO", 19f, true, Color.parseColor("#E8B923")))
-        val spacer = View(this); bar.addView(spacer, LinearLayout.LayoutParams(0, 1, 1f))
-        val spinner = Spinner(this)
+        val title = tv("PALLET PRO", 19f, true, Color.parseColor("#E8B923")).apply {
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                .apply { marginStart = dp(8); marginEnd = dp(8) }
+            setSingleLine(true)
+            ellipsize = android.text.TextUtils.TruncateAt.END
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        bar.addView(title)
         val names = Lang.names.map { it.second }
-        spinner.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, names)
-        spinner.setSelection(Lang.names.indexOfFirst { it.first == Lang.code }.coerceAtLeast(0))
+        val spinnerAdapter = object : ArrayAdapter<String>(this, android.R.layout.simple_spinner_item, names) {
+            private fun style(v: View): View {
+                (v as? TextView)?.apply {
+                    setTextColor(Color.parseColor("#1D1710")); textSize = 14f
+                    setSingleLine(true); gravity = Gravity.CENTER
+                    setPadding(dp(4), dp(2), dp(4), dp(2))
+                }
+                return v
+            }
+            override fun getView(pos: Int, convert: View?, parent: ViewGroup): View =
+                style(super.getView(pos, convert, parent))
+            override fun getDropDownView(pos: Int, convert: View?, parent: ViewGroup): View =
+                style(super.getDropDownView(pos, convert, parent))
+        }
+        spinnerAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
+        val spinner = Spinner(this).apply {
+            adapter = spinnerAdapter
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#FFF9EE")); cornerRadius = dp(10).toFloat()
+                setStroke(dp(1), Color.parseColor("#C99700"))
+            }
+            layoutParams = LinearLayout.LayoutParams(dp(118), dp(42))
+            setPadding(dp(6), 0, dp(2), 0)
+            setSelection(Lang.names.indexOfFirst { it.first == Lang.code }.coerceAtLeast(0))
+        }
         spinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
             override fun onItemSelected(p: AdapterView<*>?, v: View?, pos: Int, id: Long) {
                 if (!langInitDone) { langInitDone = true; return }
@@ -217,6 +365,33 @@ class MainActivity : AppCompatActivity() {
         }
         bar.addView(spinner)
         return bar
+    }
+
+    // Persistent back bar: sits BELOW the header (never underneath it) and
+    // is visible only on inner screens. The arrow glyph flips with the
+    // layout direction so it always points "back" (› in RTL Arabic, ‹ in LTR).
+    private fun buildBackBar(): View {
+        backBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            setBackgroundColor(Color.parseColor("#1E170E"))
+            setPadding(dp(10), dp(6), dp(10), dp(6))
+            visibility = View.GONE
+        }
+        val arrow = if (Lang.code == "ar") "›" else "‹"
+        val btn = Button(this).apply {
+            text = arrow + "  " + Lang.t("back")
+            textSize = 16f; setTextColor(Color.parseColor("#F5D67B"))
+            setTypeface(typeface, Typeface.BOLD)
+            minWidth = dp(104); minHeight = dp(48)
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#2A2118")); cornerRadius = dp(10).toFloat()
+                setStroke(dp(1), Color.parseColor("#C99700"))
+            }
+            setPadding(dp(14), dp(8), dp(14), dp(8))
+            setOnClickListener { backAction?.invoke() }
+        }
+        backBar.addView(btn)
+        return backBar
     }
 
     private fun buildNav(): View {
@@ -261,6 +436,8 @@ class MainActivity : AppCompatActivity() {
 
     private fun showTab(key: String) {
         currentTab = key
+        backAction = null
+        if (::backBar.isInitialized) backBar.visibility = View.GONE
         val view = when (key) {
             "market" -> marketView()
             "requests" -> requestsView()
@@ -273,7 +450,20 @@ class MainActivity : AppCompatActivity() {
         refreshBadge()
     }
 
-    private fun showRaw(view: View) {
+    /** Inner screen whose back arrow returns to [returnTab] (the tab it was opened from). */
+    private fun showRaw(view: View, returnTab: String = currentTab) {
+        backAction = { showTab(returnTab) }
+        displayRaw(view)
+    }
+
+    /** Inner screen with a custom back target (e.g. reset -> forgot-password). */
+    private fun showRaw(view: View, customBack: () -> Unit) {
+        backAction = customBack
+        displayRaw(view)
+    }
+
+    private fun displayRaw(view: View) {
+        if (::backBar.isInitialized) backBar.visibility = View.VISIBLE
         content.removeAllViews()
         content.addView(view)
         refreshBadge()
@@ -291,20 +481,33 @@ class MainActivity : AppCompatActivity() {
     // ---------------- home ----------------
     private fun homeView(): View {
         val col = column()
+        // Founder card: ONLY the founder photo, then his name and bio —
+        // no app logo and no company line above the photo.
         val hero = card()
-        val logoIv = ImageView(this).apply {
-            setImageResource(R.drawable.logo_full)
-            layoutParams = LinearLayout.LayoutParams(dp(120), dp(120)).apply { gravity = Gravity.CENTER_HORIZONTAL }
-            scaleType = ImageView.ScaleType.FIT_CENTER
-        }
-        hero.addView(logoIv)
-        hero.addView(tv(Lang.t("company"), 16f, true).apply { gravity = Gravity.CENTER })
         val founderIv = ImageView(this).apply {
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(260))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(420))
         }
         loadInto(founderIv, "drawable:founder")
+        // Show the WHOLE portrait (1122x1402): size the view to the photo's
+        // real aspect ratio once its width is known, and fit-center it so
+        // nothing (head, shoulders, arms) is cropped away.
+        founderIv.scaleType = ImageView.ScaleType.FIT_CENTER
+        founderIv.adjustViewBounds = true
+        founderIv.post {
+            val w = founderIv.width
+            if (w > 0) {
+                val lp = founderIv.layoutParams
+                lp.height = (w * 1402f / 1122f).toInt()
+                founderIv.layoutParams = lp
+            }
+        }
         hero.addView(founderIv)
-        hero.addView(tv(Lang.t("founder_name"), 20f, true))
+        hero.addView(tv(Lang.t("founder_name"), 26f, true).apply {
+            gravity = Gravity.CENTER
+            textAlignment = View.TEXT_ALIGNMENT_CENTER
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        })
         hero.addView(tv(Lang.t("founder_title"), 14f))
         hero.addView(tv(Lang.t("founder_bio"), 14f))
         hero.addView(tv(Lang.t("slogan"), 15f, true, Color.parseColor("#8A6800")))
@@ -332,6 +535,52 @@ class MainActivity : AppCompatActivity() {
     // ---------------- market ----------------
     private fun typeLabel(key: String): String = Lang.t(key)
 
+    /** City selector shown at the top of Market and Buy-requests.
+     *  "All France" = no filter (default). The choice persists (Store). */
+    private fun citySelectorView(tab: String): View {
+        val box = card()
+        box.addView(tv(Lang.t("city_filter"), 14f, true))
+        if (Store.userCity.isNotEmpty()) {
+            box.addView(tv(Lang.t("my_city") + " " + Store.userCity, 12f, false, Color.parseColor("#1E8449")))
+        }
+        val cities = (Geo.cities.keys +
+            Store.all("listings").map { it.optString("city") } +
+            Store.all("requests").map { it.optString("city") })
+            .filter { it.isNotEmpty() }.distinctBy { it.lowercase() }.sorted()
+        val values = listOf("") + cities
+        val labels = listOf(Lang.t("all_france")) + cities
+        val sp = Spinner(this)
+        sp.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, labels)
+        sp.setSelection(values.indexOfFirst { it.equals(Store.cityFilter, ignoreCase = true) }.coerceAtLeast(0))
+        sp.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parent: AdapterView<*>?, v: View?, pos: Int, id: Long) {
+                val chosen = values[pos]
+                if (!chosen.equals(Store.cityFilter, ignoreCase = true)) {
+                    Store.cityFilter = chosen
+                    showTab(tab)
+                }
+            }
+            override fun onNothingSelected(parent: AdapterView<*>?) {}
+        }
+        box.addView(sp)
+        return box
+    }
+
+    /** Apply the persisted city filter, then order NEAR-ME first when the
+     *  user's location is known (distance to each item's city), else newest first. */
+    private fun orderForDisplay(items: List<JSONObject>): List<JSONObject> {
+        val filtered = if (Store.cityFilter.isEmpty()) items
+            else items.filter { it.optString("city").equals(Store.cityFilter, ignoreCase = true) }
+        return if (Store.userLat != 0.0 || Store.userLon != 0.0) {
+            filtered.sortedBy { Geo.distanceToCity(Store.userLat, Store.userLon, it.optString("city")) ?: Double.MAX_VALUE }
+        } else filtered.reversed()
+    }
+
+    private fun distanceLine(city: String): String? {
+        val d = Geo.distanceToCity(Store.userLat, Store.userLon, city) ?: return null
+        return "\uD83D\uDCCD " + String.format(Lang.t("km_away"), d.toInt()) + " · " + Lang.t("near_you")
+    }
+
     private fun listingCard(l: JSONObject): View {
         val c = card()
         val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
@@ -345,6 +594,9 @@ class MainActivity : AppCompatActivity() {
         }
         info.addView(tv(l.optString("title"), 16f, true))
         info.addView(tv(typeLabel(l.optString("type")) + " · " + l.optString("city"), 13f))
+        distanceLine(l.optString("city"))?.let {
+            info.addView(tv(it, 12f, true, Color.parseColor("#1E8449")))
+        }
         info.addView(tv(Lang.t("available") + " " + l.optInt("qty"), 13f))
         val priceLine = if (l.optString("pricingMode") == "tiers") {
             Lang.t("from_price") + " " + money(bestPrice(l)) + " — " + Lang.t("mode_wholesale")
@@ -369,9 +621,10 @@ class MainActivity : AppCompatActivity() {
         } else if (Store.sessionEmail == null) {
             col.addView(tv(Lang.t("need_signin"), 13f, false, Color.parseColor("#F5D67B")))
         }
-        val listings = Store.all("listings")
+        col.addView(citySelectorView("market"))
+        val listings = orderForDisplay(Store.all("listings"))
         if (listings.isEmpty()) col.addView(tv(Lang.t("no_listings"), 14f, false, Color.WHITE))
-        listings.reversed().forEach { col.addView(listingCard(it)) }
+        listings.forEach { col.addView(listingCard(it)) }
         return scrollOf(col)
     }
 
@@ -606,12 +859,16 @@ class MainActivity : AppCompatActivity() {
         } else {
             col.addView(tv(Lang.t("need_signin"), 13f, false, Color.parseColor("#F5D67B")))
         }
-        val reqs = Store.all("requests")
+        col.addView(citySelectorView("requests"))
+        val reqs = orderForDisplay(Store.all("requests"))
         if (reqs.isEmpty()) col.addView(tv(Lang.t("no_requests"), 14f, false, Color.WHITE))
-        reqs.reversed().forEach { r ->
+        reqs.forEach { r ->
             val c = card()
             c.addView(tv(typeLabel(r.optString("type")), 16f, true))
             c.addView(tv(Lang.t("order_qty") + ": " + r.optInt("qty") + " · " + r.optString("city"), 13f))
+            distanceLine(r.optString("city"))?.let {
+                c.addView(tv(it, 12f, true, Color.parseColor("#1E8449")))
+            }
             c.addView(tv(Lang.t("req_target") + " " + money(r.optDouble("targetPrice")), 14f, true, Color.parseColor("#8A6800")))
             c.addView(tv(Lang.t("buyer") + ": " + r.optString("ownerName"), 13f))
             c.isClickable = true
@@ -873,7 +1130,7 @@ class MainActivity : AppCompatActivity() {
                 .put("expiresAt", System.currentTimeMillis() + 10 * 60 * 1000L)
                 .put("attempts", 0).toString()
             Mailer.sendCode(email, code)
-            showRaw(resetView())
+            showRaw(resetView()) { showRaw(forgotView(), "account") }
         }
         c.addView(btn)
         col.addView(c)
@@ -955,7 +1212,35 @@ class MainActivity : AppCompatActivity() {
                     android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
             }
             c.addView(pwIn)
-            val btn = goldBtn("G — " + Lang.t("btn_gmail"))
+            // Gmail sign-in button with the official multicolor Google "G"
+            // in a white circular badge beside the label (not a plain-text G).
+            val btn = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER
+                isClickable = true; isFocusable = true
+                background = GradientDrawable().apply {
+                    setColor(Color.parseColor("#C99700")); cornerRadius = dp(10).toFloat()
+                }
+                setPadding(dp(14), dp(8), dp(14), dp(8))
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+                    .apply { setMargins(0, dp(6), 0, dp(6)) }
+                val badge = ImageView(this@MainActivity).apply {
+                    setImageResource(R.drawable.ic_google_g)
+                    scaleType = ImageView.ScaleType.FIT_CENTER
+                    setPadding(dp(5), dp(5), dp(5), dp(5))
+                    background = GradientDrawable().apply {
+                        shape = GradientDrawable.OVAL; setColor(Color.WHITE)
+                    }
+                    layoutParams = LinearLayout.LayoutParams(dp(34), dp(34))
+                }
+                addView(badge)
+                addView(tv(Lang.t("btn_gmail"), 15f, true, Color.WHITE).apply {
+                    gravity = Gravity.CENTER
+                    layoutParams = LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+                        .apply { marginStart = dp(10) }
+                })
+            }
             btn.setOnClickListener {
                 val email = mailIn.text.toString().trim().lowercase()
                 val pw = pwIn.text.toString()
@@ -968,11 +1253,16 @@ class MainActivity : AppCompatActivity() {
                     else -> "buyer"
                 }
                 if (chosen == "admin") {
+                    // The admin account is tied to the app's official Gmail:
+                    // admin sign-in requires THIS address + the admin password.
+                    if (email != ApiConfig.OWNER_NOTIFICATION_EMAIL) {
+                        toast(Lang.t("invalid_admin_email")); return@setOnClickListener
+                    }
                     if (!Store.checkAdminPassword(pw)) {
                         toast(Lang.t("invalid_admin_pw")); return@setOnClickListener
                     }
                     Store.sessionEmail = email
-                    Store.sessionName = "Ahmed Hamdan"
+                    Store.sessionName = Lang.t("founder_name")
                     Store.sessionRole = "admin"
                 } else {
                     val user = Store.findUser(email)
@@ -1105,8 +1395,10 @@ class MainActivity : AppCompatActivity() {
                     c.addView(tv(Lang.t("no_payment_methods"), 12f))
                 }
                 for (m in methods) {
+                    val typeLbl = pmTypeLabel(m.optString("type"))
+                    val head = if (typeLbl.isEmpty()) m.optString("name") else typeLbl + " — " + m.optString("name")
                     c.addView(tv(
-                        "• " + m.optString("name") + "\n" + m.optString("details") + "\n" + m.optString("instructions"),
+                        "• " + head + "\n" + m.optString("details") + "\n" + m.optString("instructions"),
                         12f))
                 }
                 val sent = goldBtn(Lang.t("btn_sent"))
@@ -1141,7 +1433,13 @@ class MainActivity : AppCompatActivity() {
     }
 
     // ---------------- admin (owner) panel ----------------
-    private var adminFilter = "ALL"
+    private fun pmTypeLabel(type: String): String = when (type) {
+        "bank" -> Lang.t("pm_type_bank")
+        "transfer" -> Lang.t("pm_type_transfer")
+        "paypal" -> Lang.t("pm_type_paypal")
+        "cash" -> Lang.t("pm_type_cash")
+        else -> ""
+    }
 
     private fun adminPanel(): View {
         val col = column()
@@ -1149,13 +1447,32 @@ class MainActivity : AppCompatActivity() {
         // Read-only: the mailbox that receives owner notifications + sends codes.
         col.addView(tv(Lang.t("admin_mailbox") + " " + ApiConfig.OWNER_NOTIFICATION_EMAIL, 12f))
 
+        // --- PROFITS (admin only): collected commissions from completed deals ---
+        val allOrdersForProfit = Store.all("orders")
+        val releasedForProfit = allOrdersForProfit.filter { it.optString("status") == "RELEASED" }
+        val pendingForProfit = allOrdersForProfit.filter {
+            it.optString("status") == "HELD" || it.optString("status") == "AWAITING"
+        }
+        val profits = card()
+        profits.addView(tv(Lang.t("profits_title"), 16f, true, Color.parseColor("#8A6800")))
+        profits.addView(tv(
+            Lang.t("owner_collected") + " " + money(releasedForProfit.sumOf { it.optDouble("commission") }),
+            15f, true))
+        profits.addView(tv(Lang.t("owner_deals") + " " + releasedForProfit.size, 13f))
+        profits.addView(tv(
+            Lang.t("profit_pending") + " " + money(pendingForProfit.sumOf { it.optDouble("commission") }),
+            13f))
+        col.addView(profits)
+
         // --- payment methods CRUD (stored encrypted; buyer sees active ones) ---
         val pm = card()
         pm.addView(tv(Lang.t("payment_methods"), 16f, true))
         for (m in Store.all("payment_methods")) {
             val active = m.optBoolean("active", true)
+            val mType = pmTypeLabel(m.optString("type"))
             pm.addView(tv(
-                m.optString("name") + " — " + if (active) Lang.t("pm_active") else Lang.t("pm_inactive"),
+                (if (mType.isEmpty()) "" else mType + " — ") + m.optString("name") +
+                    " — " + if (active) Lang.t("pm_active") else Lang.t("pm_inactive"),
                 14f, true))
             pm.addView(tv(m.optString("details") + "\n" + m.optString("instructions"), 12f))
             val btns = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
@@ -1172,13 +1489,39 @@ class MainActivity : AppCompatActivity() {
             btns.addView(tog); btns.addView(del)
             pm.addView(btns)
         }
+        // Payment-account TYPE: bank account / transfer number / PayPal / cash.
+        pm.addView(tv(Lang.t("pm_type"), 14f, true))
+        val pmTypeGroup = RadioGroup(this).apply { orientation = RadioGroup.HORIZONTAL }
+        val pmRbBank = RadioButton(this).apply { text = Lang.t("pm_type_bank"); id = View.generateViewId() }
+        val pmRbTransfer = RadioButton(this).apply { text = Lang.t("pm_type_transfer"); id = View.generateViewId() }
+        val pmRbPaypal = RadioButton(this).apply { text = Lang.t("pm_type_paypal"); id = View.generateViewId() }
+        val pmRbCash = RadioButton(this).apply { text = Lang.t("pm_type_cash"); id = View.generateViewId() }
+        pmTypeGroup.addView(pmRbBank); pmTypeGroup.addView(pmRbTransfer)
+        pmTypeGroup.addView(pmRbPaypal); pmTypeGroup.addView(pmRbCash)
+        pmTypeGroup.check(pmRbBank.id)
+        pm.addView(pmTypeGroup)
         val pmName = input(Lang.t("pm_name")); pm.addView(pmName)
-        val pmDetails = input(Lang.t("pm_details")); pm.addView(pmDetails)
+        val pmDetails = input(Lang.t("pm_bank_details")); pm.addView(pmDetails)
+        pmTypeGroup.setOnCheckedChangeListener { _, checkedId ->
+            pmDetails.hint = when (checkedId) {
+                pmRbTransfer.id -> Lang.t("pm_transfer_details")
+                pmRbPaypal.id -> Lang.t("pm_paypal_details")
+                pmRbCash.id -> Lang.t("pm_cash_details")
+                else -> Lang.t("pm_bank_details")
+            }
+        }
         val pmInstr = input(Lang.t("pm_instructions")); pm.addView(pmInstr)
         val pmAdd = goldBtn(Lang.t("pm_add"))
         pmAdd.setOnClickListener {
             if (pmName.text.toString().trim().isEmpty()) return@setOnClickListener
+            val type = when (pmTypeGroup.checkedRadioButtonId) {
+                pmRbTransfer.id -> "transfer"
+                pmRbPaypal.id -> "paypal"
+                pmRbCash.id -> "cash"
+                else -> "bank"
+            }
             Store.add("payment_methods", JSONObject()
+                .put("type", type)
                 .put("name", pmName.text.toString().trim())
                 .put("details", pmDetails.text.toString().trim())
                 .put("instructions", pmInstr.text.toString().trim())
@@ -1214,25 +1557,65 @@ class MainActivity : AppCompatActivity() {
         pw.addView(pwBtn)
         col.addView(pw)
 
-        // --- all orders: filter + confirm-release (commission visible ONLY here) ---
+        // --- ALL DEALS, split: pending my approval vs completed/released ---
         col.addView(tv(Lang.t("all_orders"), 17f, true, Color.parseColor("#E8B923")))
-        val filters = listOf(
-            "ALL" to "filter_all", "HELD" to "status_held",
-            "AWAITING" to "status_awaiting", "RELEASED" to "status_released"
-        )
-        val frow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        for ((code, key) in filters) {
-            val b = darkBtn(Lang.t(key))
-            if (adminFilter == code) b.setTextColor(Color.WHITE)
-            b.setOnClickListener { adminFilter = code; showTab("account") }
-            frow.addView(b)
+        val allOrders = Store.all("orders")
+        val pendingDeals = allOrders.filter {
+            it.optString("status") == "HELD" || it.optString("status") == "AWAITING"
         }
-        col.addView(frow)
-        val orders = Store.all("orders").filter {
-            adminFilter == "ALL" || it.optString("status") == adminFilter
+        val completedDeals = allOrders.filter { it.optString("status") == "RELEASED" }
+        col.addView(tv(Lang.t("deals_pending") + " (" + pendingDeals.size + ")", 16f, true, Color.parseColor("#E8B923")))
+        if (pendingDeals.isEmpty()) col.addView(tv(Lang.t("no_orders"), 13f, false, Color.WHITE))
+        pendingDeals.reversed().forEach { col.addView(adminOrderCard(it)) }
+        col.addView(tv(Lang.t("deals_completed") + " (" + completedDeals.size + ")", 16f, true, Color.parseColor("#E8B923")))
+        if (completedDeals.isEmpty()) col.addView(tv(Lang.t("no_orders"), 13f, false, Color.WHITE))
+        completedDeals.reversed().forEach { col.addView(adminOrderCard(it)) }
+
+        // --- MODERATION: admin can edit or delete any listing / buy request ---
+        col.addView(tv(Lang.t("moderation"), 17f, true, Color.parseColor("#E8B923")))
+        val modListings = card()
+        modListings.addView(tv(Lang.t("market_title"), 15f, true))
+        val allListings = Store.all("listings")
+        if (allListings.isEmpty()) modListings.addView(tv(Lang.t("no_listings"), 12f))
+        for (l in allListings.reversed()) {
+            modListings.addView(tv(l.optString("title"), 14f, true))
+            modListings.addView(tv(
+                Lang.t("seller") + ": " + l.optString("sellerName") + " · " +
+                    money(l.optDouble("price")) + " · " + l.optString("city"), 12f))
+            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            val editB = darkBtn(Lang.t("btn_edit"))
+            editB.setOnClickListener { showRaw(adminEditListingView(l.optString("id")), "account") }
+            val delB = darkBtn(Lang.t("btn_delete"))
+            delB.setOnClickListener {
+                Store.remove("listings", l.optString("id"))
+                toast(Lang.t("deleted_msg")); showTab("account")
+            }
+            row.addView(editB); row.addView(delB)
+            modListings.addView(row)
         }
-        if (orders.isEmpty()) col.addView(tv(Lang.t("no_orders"), 13f, false, Color.WHITE))
-        orders.reversed().forEach { col.addView(adminOrderCard(it)) }
+        col.addView(modListings)
+        val modRequests = card()
+        modRequests.addView(tv(Lang.t("requests_title"), 15f, true))
+        val allRequests = Store.all("requests")
+        if (allRequests.isEmpty()) modRequests.addView(tv(Lang.t("no_requests"), 12f))
+        for (r in allRequests.reversed()) {
+            modRequests.addView(tv(
+                typeLabel(r.optString("type")) + " · " + r.optInt("qty") + " · " + r.optString("city"), 14f, true))
+            modRequests.addView(tv(
+                Lang.t("buyer") + ": " + r.optString("ownerName") + " · " +
+                    Lang.t("req_target") + " " + money(r.optDouble("targetPrice")), 12f))
+            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            val editB = darkBtn(Lang.t("btn_edit"))
+            editB.setOnClickListener { showRaw(adminEditRequestView(r.optString("id")), "account") }
+            val delB = darkBtn(Lang.t("btn_delete"))
+            delB.setOnClickListener {
+                Store.remove("requests", r.optString("id"))
+                toast(Lang.t("deleted_msg")); showTab("account")
+            }
+            row.addView(editB); row.addView(delB)
+            modRequests.addView(row)
+        }
+        col.addView(modRequests)
         return col
     }
 
@@ -1245,8 +1628,22 @@ class MainActivity : AppCompatActivity() {
         c.addView(tv(
             o.optInt("qty").toString() + " × " + money(o.optDouble("unitPrice")) + " = " + money(o.optDouble("total")) +
                 "\n" + Lang.t("commission") + " " + money(o.optDouble("commission")), 13f))
+        fun cancelBtn(): Button {
+            val b = darkBtn(Lang.t("btn_cancel_order"))
+            b.setOnClickListener {
+                Store.update("orders", o.optString("id")) { it.put("status", "CANCELLED") }
+                Store.notify(o.optString("buyerEmail"),
+                    Lang.t("n_order_cancelled") + " " + o.optString("title"))
+                toast(Lang.t("order_cancelled_msg"))
+                showTab("account")
+            }
+            return b
+        }
         when (o.optString("status")) {
-            "HELD" -> c.addView(tv(Lang.t("status_held"), 13f, true, Color.parseColor("#C0392B")))
+            "HELD" -> {
+                c.addView(tv(Lang.t("status_held"), 13f, true, Color.parseColor("#C0392B")))
+                c.addView(cancelBtn())
+            }
             "AWAITING" -> {
                 c.addView(tv(Lang.t("status_awaiting"), 13f, true, Color.parseColor("#B9770E")))
                 val confirm = goldBtn(Lang.t("admin_confirm"))
@@ -1263,10 +1660,181 @@ class MainActivity : AppCompatActivity() {
                     showTab("account")
                 }
                 c.addView(confirm)
+                c.addView(cancelBtn())
             }
+            "CANCELLED" -> c.addView(tv(Lang.t("status_cancelled"), 13f, true, Color.parseColor("#C0392B")))
             else -> c.addView(tv(Lang.t("status_released"), 13f, true, Color.parseColor("#1E8449")))
         }
         return c
+    }
+
+    // ---------------- admin edit screens (listings / buy requests) ----------------
+    private fun adminEditListingView(id: String): View {
+        val l = Store.find("listings", id) ?: return accountView()
+        val col = column()
+        val c = card()
+        c.addView(tv(Lang.t("edit_listing"), 18f, true))
+        val titleIn = input(Lang.t("field_title")).apply { setText(l.optString("title")) }; c.addView(titleIn)
+        val priceIn = input(Lang.t("field_price"), numeric = true).apply { setText(l.optDouble("price").toString()) }; c.addView(priceIn)
+        val qtyIn = input(Lang.t("field_qty"), numeric = true).apply { setText(l.optInt("qty").toString()) }; c.addView(qtyIn)
+        val cityIn = input(Lang.t("field_city")).apply { setText(l.optString("city")) }; c.addView(cityIn)
+        val save = goldBtn(Lang.t("btn_save"))
+        save.setOnClickListener {
+            Store.update("listings", id) {
+                it.put("title", titleIn.text.toString().trim())
+                it.put("price", priceIn.text.toString().toDoubleOrNull() ?: l.optDouble("price"))
+                it.put("qty", qtyIn.text.toString().toIntOrNull() ?: l.optInt("qty"))
+                it.put("city", cityIn.text.toString().trim())
+            }
+            toast(Lang.t("saved_msg"))
+            showTab("account")
+        }
+        c.addView(save)
+        col.addView(c)
+        return scrollOf(col)
+    }
+
+    private fun adminEditRequestView(id: String): View {
+        val r = Store.find("requests", id) ?: return accountView()
+        val col = column()
+        val c = card()
+        c.addView(tv(Lang.t("edit_request"), 18f, true))
+        c.addView(tv(typeLabel(r.optString("type")), 14f, true))
+        val qtyIn = input(Lang.t("order_qty"), numeric = true).apply { setText(r.optInt("qty").toString()) }; c.addView(qtyIn)
+        val cityIn = input(Lang.t("field_city")).apply { setText(r.optString("city")) }; c.addView(cityIn)
+        val targetIn = input(Lang.t("req_target"), numeric = true).apply { setText(r.optDouble("targetPrice").toString()) }; c.addView(targetIn)
+        val save = goldBtn(Lang.t("btn_save"))
+        save.setOnClickListener {
+            Store.update("requests", id) {
+                it.put("qty", qtyIn.text.toString().toIntOrNull() ?: r.optInt("qty"))
+                it.put("city", cityIn.text.toString().trim())
+                it.put("targetPrice", targetIn.text.toString().toDoubleOrNull() ?: r.optDouble("targetPrice"))
+            }
+            toast(Lang.t("saved_msg"))
+            showTab("account")
+        }
+        c.addView(save)
+        col.addView(c)
+        return scrollOf(col)
+    }
+
+    // ---------------- in-app update (GitHub Releases) ----------------
+    private fun currentVersionName(): String = try {
+        @Suppress("DEPRECATION")
+        packageManager.getPackageInfo(packageName, 0).versionName ?: "0"
+    } catch (e: Exception) { "0" }
+
+    private fun isNewerVersion(remote: String, local: String): Boolean {
+        fun parts(v: String) = v.split(".").map { it.toIntOrNull() ?: 0 }
+        val r = parts(remote); val l = parts(local)
+        for (i in 0 until maxOf(r.size, l.size)) {
+            val rv = r.getOrElse(i) { 0 }; val lv = l.getOrElse(i) { 0 }
+            if (rv != lv) return rv > lv
+        }
+        return false
+    }
+
+    /** Quiet launch check: latest GitHub Release tag vs the installed
+     *  versionName. Background thread, failures are silent (no lag/nagging). */
+    private fun checkForUpdate() {
+        Thread {
+            try {
+                val conn = URL("https://api.github.com/repos/eslamfifty40-byte/PalletPro/releases/latest")
+                    .openConnection() as HttpURLConnection
+                conn.connectTimeout = 8000; conn.readTimeout = 8000
+                conn.setRequestProperty("Accept", "application/vnd.github+json")
+                conn.setRequestProperty("User-Agent", "PALLET PRO Android")
+                if (conn.responseCode != 200) return@Thread
+                val json = JSONObject(conn.inputStream.bufferedReader().readText())
+                val tag = json.optString("tag_name").removePrefix("v").trim()
+                if (tag.isEmpty() || !isNewerVersion(tag, currentVersionName())) return@Thread
+                // Always download from the PERMANENT address: every release
+                // ships a constant-name "PalletPro.apk" asset, so
+                // releases/latest/download/PalletPro.apk always serves the
+                // newest build — the update URL never changes.
+                val apkUrl = "https://github.com/eslamfifty40-byte/PalletPro/releases/latest/download/PalletPro.apk"
+                runOnUiThread { showUpdateDialog(tag, apkUrl) }
+            } catch (e: Exception) { /* offline etc. — stay silent */ }
+        }.start()
+    }
+
+    private fun showUpdateDialog(version: String, apkUrl: String) {
+        if (isFinishing || isDestroyed) return
+        AlertDialog.Builder(this)
+            .setTitle(Lang.t("update_title"))
+            .setMessage(String.format(Lang.t("update_msg"), "v$version"))
+            .setPositiveButton(Lang.t("update_now")) { _, _ -> downloadUpdate(apkUrl) }
+            .setNegativeButton(Lang.t("update_later"), null)
+            .show()
+    }
+
+    /** Downloads the APK INSIDE the app (cache dir, never public Downloads)
+     *  with a visible 0% -> 100% progress bar, then opens the installer. */
+    private fun downloadUpdate(apkUrl: String) {
+        val bar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+            max = 100; progress = 0
+        }
+        val pct = tv("0%", 15f, true).apply { gravity = Gravity.CENTER }
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(22), dp(12), dp(22), dp(6))
+            addView(bar); addView(pct)
+        }
+        val dialog = AlertDialog.Builder(this)
+            .setTitle(Lang.t("update_downloading"))
+            .setView(box).setCancelable(false).create()
+        dialog.show()
+        Thread {
+            try {
+                val dir = File(cacheDir, "updates").apply { mkdirs() }
+                val outFile = File(dir, "PalletPro-update.apk")
+                val conn = URL(apkUrl).openConnection() as HttpURLConnection
+                conn.instanceFollowRedirects = true
+                conn.connectTimeout = 15000; conn.readTimeout = 30000
+                conn.setRequestProperty("User-Agent", "PALLET PRO Android")
+                conn.connect()
+                if (conn.responseCode !in 200..299) throw Exception("HTTP " + conn.responseCode)
+                val total = conn.contentLengthLong
+                var downloaded = 0L
+                conn.inputStream.use { input ->
+                    FileOutputStream(outFile).use { out ->
+                        val buf = ByteArray(16 * 1024)
+                        while (true) {
+                            val n = input.read(buf)
+                            if (n < 0) break
+                            out.write(buf, 0, n)
+                            downloaded += n
+                            if (total > 0) {
+                                val pcent = (downloaded * 100 / total).toInt()
+                                runOnUiThread { bar.progress = pcent; pct.text = "$pcent%" }
+                            } else {
+                                runOnUiThread { pct.text = (downloaded / 1024).toString() + " KB" }
+                            }
+                        }
+                    }
+                }
+                runOnUiThread { dialog.dismiss(); installUpdate(outFile) }
+            } catch (e: Exception) {
+                runOnUiThread { dialog.dismiss(); toast(Lang.t("update_failed")) }
+            }
+        }.start()
+    }
+
+    /** Launches the system package installer directly from the app via the
+     *  FileProvider. If "install from this source" is off, the system
+     *  installer itself prompts the user to allow it in Settings. */
+    private fun installUpdate(file: File) {
+        try {
+            val uri = FileProvider.getUriForFile(this, packageName + ".fileprovider", file)
+            val intent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(uri, "application/vnd.android.package-archive")
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            startActivity(intent)
+        } catch (e: Exception) {
+            toast(Lang.t("update_failed"))
+        }
     }
 
     // ---------------- notifications ----------------

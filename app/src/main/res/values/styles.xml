@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- windowBackground = branded splash: the user never sees a white/blank screen -->
+    <!-- No splash screen: plain dark background, the app opens instantly onto content -->
     <style name="Theme.PalletPro" parent="Theme.AppCompat.NoActionBar">
-        <item name="android:windowBackground">@drawable/splash_background</item>
+        <item name="android:windowBackground">#14100B</item>
         <item name="android:statusBarColor">#14100B</item>
         <item name="android:navigationBarColor">#14100B</item>
         <item name="colorPrimary">#C99700</item>
