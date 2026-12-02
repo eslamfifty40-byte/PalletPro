@@ -421,12 +421,12 @@ class MainActivity : AppCompatActivity() {
                 val q = qtyInput.text.toString().toIntOrNull() ?: 0
                 val unit = priceForQty(l, q)
                 val total = unit * q
-                val commission = total * ApiConfig.COMMISSION_RATE
+                // PRIVACY RULE: here the buyer sees only the applied unit price
+                // and the goods total. The commission amount appears ONLY on
+                // his own payment step (his held order under Account), and the
+                // seller's net is never displayed anywhere.
                 summary.text = Lang.t("unit_applied") + " " + money(unit) + "\n" +
-                    Lang.t("total") + " " + money(total) + "\n" +
-                    Lang.t("commission") + " " + money(commission) + "\n" +
-                    Lang.t("seller_net") + " " + money(total - commission) + "\n" +
-                    Lang.t("commission_rule")
+                    Lang.t("total") + " " + money(total)
             }
             qtyInput.addTextChangedListener(object : TextWatcher {
                 override fun afterTextChanged(s: Editable?) { recalc() }
@@ -728,6 +728,13 @@ class MainActivity : AppCompatActivity() {
         val col = column()
         val me = Store.sessionEmail
         if (me == null) {
+            // IN-APP Gmail sign-in: the role choice + Gmail sign-in form run
+            // entirely INSIDE the app — no browser or external page is ever
+            // opened. The session persists (Store) and the signed-in profile
+            // (name, Gmail, role) is shown right here inside the app.
+            // Production OAuth: plug the real Google web client ID into
+            // ApiConfig.GOOGLE_WEB_CLIENT_ID to swap this email session for
+            // a Google OAuth token flow without changing this screen.
             val c = card()
             val logoIv = ImageView(this).apply {
                 setImageResource(R.drawable.logo_full)
@@ -772,6 +779,18 @@ class MainActivity : AppCompatActivity() {
         profile.addView(out)
         col.addView(profile)
 
+        // OWNER ONLY: collected-commission totals are visible exclusively to
+        // the owner account (Ahmed Hamdan) — hidden from traders and buyers.
+        if (me == ApiConfig.OWNER_EMAIL) {
+            val releasedOrders = Store.all("orders").filter { it.optString("status") == "RELEASED" }
+            val collected = releasedOrders.sumOf { it.optDouble("commission") }
+            val ownerCard = card()
+            ownerCard.addView(tv(Lang.t("owner_panel"), 17f, true, Color.parseColor("#8A6800")))
+            ownerCard.addView(tv(Lang.t("owner_collected") + " " + money(collected), 15f, true))
+            ownerCard.addView(tv(Lang.t("owner_deals") + " " + releasedOrders.size, 13f))
+            col.addView(ownerCard)
+        }
+
         col.addView(tv(Lang.t("my_orders"), 17f, true, Color.parseColor("#E8B923")))
         val myOrders = Store.all("orders").filter { it.optString("buyerEmail") == me }
         if (myOrders.isEmpty()) col.addView(tv(Lang.t("no_orders"), 13f, false, Color.WHITE))
@@ -790,20 +809,28 @@ class MainActivity : AppCompatActivity() {
     private fun orderCard(o: JSONObject, mine: Boolean): View {
         val c = card()
         c.addView(tv(o.optString("title"), 15f, true))
+        // Goods total only (qty × the seller's own unit price). Commission
+        // amounts are private: the seller NEVER sees them on orders he
+        // receives, and the buyer sees them only on his own payment step.
         c.addView(tv(
-            o.optInt("qty").toString() + " × " + money(o.optDouble("unitPrice")) + " = " + money(o.optDouble("total")) +
-                "\n" + Lang.t("commission") + " " + money(o.optDouble("commission")), 13f))
+            o.optInt("qty").toString() + " × " + money(o.optDouble("unitPrice")) + " = " + money(o.optDouble("total")), 13f))
         val held = o.optString("status") == "HELD"
         if (held) {
             c.addView(tv(Lang.t("status_held"), 13f, true, Color.parseColor("#C0392B")))
             c.addView(tv(Lang.t("contact_locked"), 12f))
             if (mine) {
+                // The ONLY place a commission amount is ever shown: the
+                // buyer's own payment step for his own order.
+                c.addView(tv(
+                    Lang.t("commission") + " " + money(o.optDouble("commission")) + "\n" + Lang.t("commission_rule"),
+                    13f, true, Color.parseColor("#8A6800")))
                 c.addView(tv(Lang.t("held_msg"), 12f))
                 val pay = goldBtn(Lang.t("pay_commission"))
                 pay.setOnClickListener {
                     Store.update("orders", o.optString("id")) { it.put("status", "RELEASED") }
+                    // Trader notifications never mention commission or its amount.
                     Store.notify(o.optString("sellerEmail"),
-                        Lang.t("n_deal_paid") + " " + o.optString("title"))
+                        Lang.t("n_order_released") + " " + o.optString("title"))
                     pushSystemNotification("PALLET PRO", Lang.t("released_msg") + ": " + o.optString("title"))
                     toast(Lang.t("released_msg"))
                     showTab("account")

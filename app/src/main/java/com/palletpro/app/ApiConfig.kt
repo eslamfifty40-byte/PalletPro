@@ -23,4 +23,11 @@ object ApiConfig {
 
     /** Platform commission: 10% — €100 for every €1000 of sale value. */
     const val COMMISSION_RATE = 0.10
+
+    /**
+     * The app owner's account (Ahmed Hamdan). PRIVACY RULE: collected-commission
+     * totals / owner earnings are shown ONLY to this account — never to
+     * traders or buyers.
+     */
+    const val OWNER_EMAIL = "hamdan@palletpro.fr"
 }

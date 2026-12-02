@@ -60,7 +60,9 @@ object Lang {
         "notifs_title" to "الإشعارات", "no_notifs" to "لا توجد إشعارات",
         "n_new_listing" to "شغل جديد نزل في السوق:", "n_order_released" to "طلب اتحرر ووصلّك:",
         "n_offer" to "عرض جديد على طلب الشراء بتاعك", "n_deal_paid" to "اتسددت عمولة الصفقة والتواصل اتفتح:",
-        "welcome" to "أهلًا بيك في PALLET PRO"
+        "welcome" to "أهلًا بيك في PALLET PRO",
+        "owner_panel" to "لوحة المالك — عمولات التطبيق",
+        "owner_collected" to "إجمالي العمولات المحصلة:", "owner_deals" to "عدد الصفقات المكتملة:"
     )
 
     private val en = mapOf(
@@ -109,7 +111,9 @@ object Lang {
         "notifs_title" to "Notifications", "no_notifs" to "No notifications",
         "n_new_listing" to "New work posted on the market:", "n_order_released" to "An order was released to you:",
         "n_offer" to "New offer on your buy request", "n_deal_paid" to "Deal commission paid — contact unlocked:",
-        "welcome" to "Welcome to PALLET PRO"
+        "welcome" to "Welcome to PALLET PRO",
+        "owner_panel" to "Owner dashboard — app commissions",
+        "owner_collected" to "Total collected commissions:", "owner_deals" to "Completed deals:"
     )
 
     private val fr = mapOf(
@@ -158,7 +162,9 @@ object Lang {
         "notifs_title" to "Notifications", "no_notifs" to "Aucune notification",
         "n_new_listing" to "Nouvelle annonce sur le marché :", "n_order_released" to "Une commande vous a été transmise :",
         "n_offer" to "Nouvelle offre sur votre demande d'achat", "n_deal_paid" to "Commission payée — contact débloqué :",
-        "welcome" to "Bienvenue sur PALLET PRO"
+        "welcome" to "Bienvenue sur PALLET PRO",
+        "owner_panel" to "Espace propriétaire — commissions de l'app",
+        "owner_collected" to "Total des commissions collectées :", "owner_deals" to "Transactions terminées :"
     )
 
     private val it = mapOf(
@@ -207,7 +213,9 @@ object Lang {
         "notifs_title" to "Notifiche", "no_notifs" to "Nessuna notifica",
         "n_new_listing" to "Nuovo lavoro pubblicato sul mercato:", "n_order_released" to "Un ordine ti è stato rilasciato:",
         "n_offer" to "Nuova offerta sulla tua richiesta d'acquisto", "n_deal_paid" to "Commissione pagata — contatto sbloccato:",
-        "welcome" to "Benvenuto su PALLET PRO"
+        "welcome" to "Benvenuto su PALLET PRO",
+        "owner_panel" to "Pannello proprietario — commissioni app",
+        "owner_collected" to "Commissioni totali raccolte:", "owner_deals" to "Trattative completate:"
     )
 
     private val maps = mapOf("ar" to ar, "en" to en, "fr" to fr, "it" to it)
