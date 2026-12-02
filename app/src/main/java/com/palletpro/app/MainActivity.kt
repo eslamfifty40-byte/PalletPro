@@ -102,6 +102,33 @@ class MainActivity : AppCompatActivity() {
     private var formRemoveBtn: Button? = null
     private var cameraFile: File? = null
 
+    // ---------- camera survival (v1.0.18, audit item G) ----------
+    // While the camera app is open, Android may destroy and recreate
+    // this activity (memory pressure, rotation); the in-memory File
+    // fields below would come back null and the captured photo was
+    // lost (the launcher callback fired with nothing to route). The
+    // pending capture paths are therefore persisted in a small prefs
+    // file at every launch, restored in onCreate, and cleared when
+    // the corresponding callback consumes them.
+    private val camPrefs by lazy {
+        getSharedPreferences("palletpro_camera", MODE_PRIVATE)
+    }
+
+    private fun persistCamFile(key: String, f: File?) {
+        camPrefs.edit().putString(key, f?.absolutePath).apply()
+    }
+
+    private fun restoreCamFile(key: String): File? =
+        camPrefs.getString(key, null)?.let { File(it) }
+
+    private fun restoreCameraState() {
+        cameraFile = restoreCamFile("cam_form")
+        proofCameraFile = restoreCamFile("cam_proof")
+        editCameraFile = restoreCamFile("cam_edit")
+        profileCameraFile = restoreCamFile("cam_profile")
+        proofPickingOrderId = camPrefs.getString("cam_proof_oid", null)
+    }
+
     private fun applyFormPhoto(ref: String) {
         // Replacing an unsaved pick deletes its temp crop (no orphans).
         if (formImageRef != ref) deleteCropTemp(formImageRef)
@@ -122,8 +149,10 @@ class MainActivity : AppCompatActivity() {
     }
 
     private val cameraLauncher = registerForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
-        if (ok && cameraFile != null) {
-            routePhotoToCrop("file:" + cameraFile!!.absolutePath, 900) { applyFormPhoto(it) }
+        val f = cameraFile
+        persistCamFile("cam_form", null)
+        if (ok && f != null) {
+            routePhotoToCrop("file:" + f.absolutePath, 900) { applyFormPhoto(it) }
         }
     }
 
@@ -182,9 +211,12 @@ class MainActivity : AppCompatActivity() {
     }
 
     private val proofCameraLauncher = registerForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
-        if (ok && proofCameraFile != null) {
-            val oid = proofPickingOrderId ?: return@registerForActivityResult
-            routePhotoToCrop("file:" + proofCameraFile!!.absolutePath, 900) { applyProofPhoto(oid, it) }
+        val f = proofCameraFile
+        val oid = proofPickingOrderId
+        persistCamFile("cam_proof", null)
+        camPrefs.edit().remove("cam_proof_oid").apply()
+        if (ok && f != null && oid != null) {
+            routePhotoToCrop("file:" + f.absolutePath, 900) { applyProofPhoto(oid, it) }
         }
     }
 
@@ -227,6 +259,8 @@ class MainActivity : AppCompatActivity() {
                 proofPickingOrderId = orderId
                 val dir = File(cacheDir, "camera").apply { mkdirs() }
                 proofCameraFile = File(dir, "proof_${System.currentTimeMillis()}.jpg")
+                persistCamFile("cam_proof", proofCameraFile)
+                camPrefs.edit().putString("cam_proof_oid", orderId).apply()
                 val uri = FileProvider.getUriForFile(this, "$packageName.fileprovider", proofCameraFile!!)
                 proofCameraLauncher.launch(uri)
             },
@@ -282,8 +316,10 @@ class MainActivity : AppCompatActivity() {
     }
 
     private val editCameraLauncher = registerForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
-        if (ok && editCameraFile != null) {
-            routePhotoToCrop("file:" + editCameraFile!!.absolutePath, 900) { applyEditPhoto(it) }
+        val f = editCameraFile
+        persistCamFile("cam_edit", null)
+        if (ok && f != null) {
+            routePhotoToCrop("file:" + f.absolutePath, 900) { applyEditPhoto(it) }
         }
     }
 
@@ -300,6 +336,9 @@ class MainActivity : AppCompatActivity() {
      *  the listing's current photo (preview hidden when there is none);
      *  [editImageRef] stays empty until the admin actually picks one. */
     private fun editPhotoRow(currentRef: String): View {
+        // Drop an unsaved pick left over from a previous edit session
+        // AND delete its temp crop (v1.0.18, audit item H).
+        if (editImageRef.isNotEmpty()) deleteCropTemp(editImageRef)
         editImageRef = ""
         editOrigRef = currentRef
         editPhotoCleared = false
@@ -323,6 +362,7 @@ class MainActivity : AppCompatActivity() {
             onCamera = {
                 val dir = File(cacheDir, "camera").apply { mkdirs() }
                 editCameraFile = File(dir, "edit_${System.currentTimeMillis()}.jpg")
+                persistCamFile("cam_edit", editCameraFile)
                 val uri = FileProvider.getUriForFile(this, "$packageName.fileprovider", editCameraFile!!)
                 editCameraLauncher.launch(uri)
             },
@@ -392,8 +432,10 @@ class MainActivity : AppCompatActivity() {
     }
 
     private val profileCameraLauncher = registerForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
-        if (ok && profileCameraFile != null) {
-            routePhotoToCrop("file:" + profileCameraFile!!.absolutePath, 512) { applyProfilePhoto(it) }
+        val f = profileCameraFile
+        persistCamFile("cam_profile", null)
+        if (ok && f != null) {
+            routePhotoToCrop("file:" + f.absolutePath, 512) { applyProfilePhoto(it) }
         }
     }
 
@@ -577,8 +619,17 @@ class MainActivity : AppCompatActivity() {
      * stored and shown everywhere — never a re-framed original.
      */
     private fun routePhotoToCrop(ref: String, outSize: Int, apply: (String) -> Unit) {
-        val bmp = decodeBitmapForCrop(ref)
-        if (bmp != null) showCropDialog(bmp, outSize, apply) else apply(ref)
+        // Decoding a full-size photo (EXIF rotation + downscale) runs
+        // OFF the main thread (v1.0.18, audit item I) — doing it inline
+        // visibly froze the UI on large camera shots. The dialog (or
+        // the fallback apply) is delivered back on the UI thread.
+        Thread {
+            val bmp = decodeBitmapForCrop(ref)
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                if (bmp != null) showCropDialog(bmp, outSize, apply) else apply(ref)
+            }
+        }.start()
     }
 
     /**
@@ -623,15 +674,40 @@ class MainActivity : AppCompatActivity() {
             .create()
         dialog.setOnShowListener {
             dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-                try {
-                    val dir = File(filesDir, "crops").apply { mkdirs() }
-                    val outFile = File(dir, "crop_${System.currentTimeMillis()}.jpg")
-                    FileOutputStream(outFile).use { fos ->
-                        crop.result(outSize).compress(Bitmap.CompressFormat.JPEG, 90, fos)
+                val btn = dialog.getButton(AlertDialog.BUTTON_POSITIVE)
+                btn.isEnabled = false
+                // Rendering the crop is view work (UI thread); the JPEG
+                // compression + file write move OFF the main thread
+                // (v1.0.18, audit item I). The filename carries a unique
+                // suffix (item O) — two crops in the same millisecond
+                // used to overwrite each other.
+                val rendered = try { crop.result(outSize) } catch (e: Exception) { null }
+                if (rendered == null) {
+                    toast(Lang.t("generic_error"))
+                    dialog.dismiss()
+                    return@setOnClickListener
+                }
+                Thread {
+                    try {
+                        val dir = File(filesDir, "crops").apply { mkdirs() }
+                        val suffix = java.util.UUID.randomUUID().toString().take(8)
+                        val outFile = File(dir, "crop_${System.currentTimeMillis()}_$suffix.jpg")
+                        FileOutputStream(outFile).use { fos ->
+                            rendered.compress(Bitmap.CompressFormat.JPEG, 90, fos)
+                        }
+                        runOnUiThread {
+                            if (!isFinishing && !isDestroyed) {
+                                onCropped("file:" + outFile.absolutePath)
+                            }
+                            dialog.dismiss()
+                        }
+                    } catch (e: Exception) {
+                        runOnUiThread {
+                            toast(Lang.t("generic_error"))
+                            dialog.dismiss()
+                        }
                     }
-                    onCropped("file:" + outFile.absolutePath)
-                } catch (e: Exception) { toast(Lang.t("generic_error")) }
-                dialog.dismiss()
+                }.start()
             }
         }
         dialog.show()
@@ -739,6 +815,7 @@ class MainActivity : AppCompatActivity() {
             onCamera = {
                 val dir = File(cacheDir, "camera").apply { mkdirs() }
                 profileCameraFile = File(dir, "profile_${System.currentTimeMillis()}.jpg")
+                persistCamFile("cam_profile", profileCameraFile)
                 val uri = FileProvider.getUriForFile(this, "$packageName.fileprovider", profileCameraFile!!)
                 profileCameraLauncher.launch(uri)
             },
@@ -834,6 +911,10 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         Store.init(this)
         Lang.code = Store.lang
+        // Camera survival (v1.0.18, audit item G): if the activity was
+        // recreated while a camera capture was in flight, restore the
+        // pending capture paths before any launcher callback can fire.
+        restoreCameraState()
         // Integrity: release builds refuse to run with a debugger attached or
         // a mismatched signing certificate (see AppSecurity).
         if (!AppSecurity.verifyOrBlock(this)) {
@@ -872,6 +953,13 @@ class MainActivity : AppCompatActivity() {
         })
         createNotifChannel()
         showTab("home")
+        // Keystore failure honesty (v1.0.18, audit item M): if data
+        // could not be encrypted, the user is TOLD — data keeps working
+        // in memory for this session but will not survive a restart.
+        if (Store.encryptionUnavailable) toast(Lang.t("storage_warning"))
+        // A tap on a regular system notification opens the app into
+        // the notifications tab (v1.0.18, audit item O).
+        if (intent?.getStringExtra(Notify.EXTRA_OPEN_TAB) == "notifs") showTab("notifs")
         // First-launch permission flow (with in-app explanation).
         startPermissionFlow()
         // Automatic updates (v1.0.9): if a background check already found
@@ -882,8 +970,22 @@ class MainActivity : AppCompatActivity() {
         runAutoUpdateCheck()
     }
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        // Notification tap target (v1.0.18, audit item O): a regular
+        // system notification brings the running app to the
+        // notifications tab instead of just foregrounding it.
+        if (intent.getStringExtra(Notify.EXTRA_OPEN_TAB) == "notifs") showTab("notifs")
+        maybeShowPendingUpdate()
+    }
+
     override fun onResume() {
         super.onResume()
+        // The unread badge follows notifications that arrived while the
+        // app sat on a tab (v1.0.18, audit item J) — refresh on resume
+        // as well as on every tab build.
+        refreshBadge()
         // An update found while the app was in the background (or closed)
         // is offered as soon as the app returns to the foreground...
         maybeShowPendingUpdate()
@@ -1029,21 +1131,86 @@ class MainActivity : AppCompatActivity() {
         layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
     }
 
+    /** Target decode size for [loadInto]: the view's laid-out size,
+     *  else its declared layout size, else a sane 512px cap — decoding
+     *  a 4000px camera photo into a 300px card was pure memory churn
+     *  (v1.0.18, audit item I). */
+    private fun loadTargetSize(iv: ImageView): Pair<Int, Int> {
+        var w = iv.width
+        var h = iv.height
+        if (w <= 0) w = iv.layoutParams?.width?.takeIf { it > 0 } ?: 0
+        if (h <= 0) h = iv.layoutParams?.height?.takeIf { it > 0 } ?: 0
+        if (w <= 0) w = 512
+        if (h <= 0) h = w
+        return w to h
+    }
+
+    private fun sampleSizeFor(srcW: Int, srcH: Int, reqW: Int, reqH: Int): Int {
+        var s = 1
+        while (srcW / (s * 2) >= reqW && srcH / (s * 2) >= reqH) s *= 2
+        return s
+    }
+
+    private fun decodeSampledFile(path: String, reqW: Int, reqH: Int): Bitmap? {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(path, bounds)
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+        val opts = BitmapFactory.Options().apply {
+            inSampleSize = sampleSizeFor(bounds.outWidth, bounds.outHeight, reqW, reqH)
+        }
+        return BitmapFactory.decodeFile(path, opts)
+    }
+
+    private fun decodeSampledUri(uri: Uri, reqW: Int, reqH: Int): Bitmap? {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        contentResolver.openInputStream(uri)?.use {
+            BitmapFactory.decodeStream(it, null, bounds)
+        } ?: return null
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+        val opts = BitmapFactory.Options().apply {
+            inSampleSize = sampleSizeFor(bounds.outWidth, bounds.outHeight, reqW, reqH)
+        }
+        return contentResolver.openInputStream(uri)?.use {
+            BitmapFactory.decodeStream(it, null, opts)
+        }
+    }
+
     fun loadInto(iv: ImageView, ref: String) {
+        var loaded = false
         try {
             when {
                 ref.startsWith("drawable:") -> {
                     val name = ref.removePrefix("drawable:")
                     val id = resources.getIdentifier(name, "drawable", packageName)
-                    if (id != 0) iv.setImageResource(id)
+                    if (id != 0) { iv.setImageResource(id); loaded = true }
                 }
                 ref.startsWith("file:") -> {
                     val p = ref.removePrefix("file:")
-                    if (File(p).exists()) iv.setImageBitmap(BitmapFactory.decodeFile(p))
+                    if (File(p).exists()) {
+                        val (tw, th) = loadTargetSize(iv)
+                        val bmp = decodeSampledFile(p, tw, th)
+                        if (bmp != null) { iv.setImageBitmap(bmp); loaded = true }
+                    }
                 }
-                ref.isNotEmpty() -> iv.setImageURI(Uri.parse(ref))
+                ref.isNotEmpty() -> {
+                    val uri = Uri.parse(ref)
+                    val (tw, th) = loadTargetSize(iv)
+                    val bmp = decodeSampledUri(uri, tw, th)
+                    if (bmp != null) {
+                        iv.setImageBitmap(bmp); loaded = true
+                    } else {
+                        // Sampled decode unavailable for this provider —
+                        // fall back to the classic full load.
+                        iv.setImageURI(uri); loaded = true
+                    }
+                }
             }
-        } catch (e: Exception) { /* keep placeholder background */ }
+        } catch (e: Exception) { loaded = false }
+        // A failed/empty load shows a real PLACEHOLDER image (v1.0.18,
+        // audit item O) instead of an anonymous blank beige box.
+        if (!loaded) {
+            try { iv.setImageResource(R.drawable.ic_placeholder) } catch (e: Exception) { }
+        }
         iv.scaleType = ImageView.ScaleType.CENTER_CROP
         iv.setBackgroundColor(Color.parseColor("#E8DCC3"))
     }
@@ -1337,14 +1504,20 @@ class MainActivity : AppCompatActivity() {
         } catch (e: Exception) {
             try {
                 startActivity(Intent.createChooser(Intent(Intent.ACTION_VIEW, Uri.parse(link)), null))
-            } catch (e2: Exception) { /* no handler at all — stay in the app */ }
+            } catch (e2: Exception) {
+                // No handler at all: SAY so (v1.0.18, audit item O) —
+                // a silently dead «المطور» button reads as a broken app.
+                toast(Lang.t("whatsapp_unavailable"))
+            }
         }
     }
 
     private fun refreshBadge() {
         if (!::notifBadge.isInitialized) return
         val n = Store.unreadCount(Store.sessionEmail)
-        notifBadge.text = if (n > 0) n.toString() else ""
+        // Capped label (v1.0.18, audit item J): 3+ digits overflow the
+        // small badge circle.
+        notifBadge.text = if (n > 99) "99+" else if (n > 0) n.toString() else ""
         notifBadge.visibility = if (n > 0) View.VISIBLE else View.GONE
     }
 
@@ -1415,6 +1588,10 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun displayRaw(view: View) {
+        // Session/admin reconciliation also covers showRaw screens
+        // (v1.0.18, audit item O): they bypass showTab, so a stale
+        // session role could otherwise survive onto inner screens.
+        reconcileAdminSessionRole()
         if (::backBar.isInitialized) backBar.visibility = View.VISIBLE
         content.removeAllViews()
         content.addView(view)
@@ -1808,11 +1985,16 @@ class MainActivity : AppCompatActivity() {
     private fun marketView(): View {
         val col = column()
         col.addView(tv(Lang.t("market_title"), 20f, true, Color.parseColor("#E8B923")))
-        if (Store.sessionRole == "trader") {
+        // LIVE role check (v1.0.18, audit item A): read the role from
+        // the account record NOW — the persisted session role can be
+        // stale (role set after this session started, record edited).
+        val meNow = Store.sessionEmail
+        val liveRole = meNow?.let { Store.findUser(it)?.optString("role") }
+        if (meNow != null && liveRole == "trader") {
             val b = goldBtn(Lang.t("add_listing"))
             b.setOnClickListener { showRaw(addListingView()) }
             col.addView(b)
-        } else if (Store.sessionEmail == null) {
+        } else if (meNow == null) {
             col.addView(tv(Lang.t("need_signin"), 13f, false, Color.parseColor("#F5D67B")))
         }
         // Market-prices reference table at the TOP of the Market tab,
@@ -2012,6 +2194,9 @@ class MainActivity : AppCompatActivity() {
      *  adjusted crop — only after a photo is chosen. Source buttons are
      *  the big stacked pair (bigPhotoButtons). */
     private fun photoRow(): View {
+        // An unsaved pick from a previous form session is dropped AND
+        // its temp crop deleted (v1.0.18, audit item H — orphan crops).
+        if (formImageRef.isNotEmpty()) deleteCropTemp(formImageRef)
         formImageRef = ""
         val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         formPreview = ImageView(this).apply {
@@ -2030,6 +2215,7 @@ class MainActivity : AppCompatActivity() {
             onCamera = {
                 val dir = File(cacheDir, "camera").apply { mkdirs() }
                 cameraFile = File(dir, "photo_${System.currentTimeMillis()}.jpg")
+                persistCamFile("cam_form", cameraFile)
                 val uri = FileProvider.getUriForFile(this, "$packageName.fileprovider", cameraFile!!)
                 cameraLauncher.launch(uri)
             },
@@ -2053,6 +2239,14 @@ class MainActivity : AppCompatActivity() {
 
     // ---------------- add listing (with per-piece / wholesale tiers) ----------------
     private fun addListingView(): View {
+        // LIVE gate (v1.0.18, audit item A): re-read the session and the
+        // account's role NOW instead of trusting state captured when a
+        // previous screen was built — only traders (and admin sessions)
+        // may open this form at all.
+        val meNow = Store.sessionEmail ?: return accountView()
+        if (Store.findUser(meNow)?.optString("role") != "trader" && !isAdminSession()) {
+            return marketView()
+        }
         val col = column()
         val back = darkBtn("← " + Lang.t("tab_market")); back.setOnClickListener { showTab("market") }
         col.addView(back)
@@ -2140,7 +2334,9 @@ class MainActivity : AppCompatActivity() {
                 "PALLET PRO — New listing posted",
                 "Title: $title\nSeller: ${Store.sessionName} (${Store.sessionEmail})\n" +
                     "City: ${o.optString("city")} · Stock: ${o.optInt("qty")} · From: ${money(bestPrice(o))}")
-            pushSystemNotification("PALLET PRO", Lang.t("n_new_listing") + " " + title)
+            // NO system notification to the publisher himself (v1.0.18,
+            // audit item D): the in-app broadcast above reaches everyone
+            // (himself included); the background job notifies OTHERS.
             toast(Lang.t("published"))
             showTab("market")
         }
@@ -2275,12 +2471,23 @@ class MainActivity : AppCompatActivity() {
                             showTab("account")
                             return@setOnClickListener
                         }
+                        // Buyer PHONE required (v1.0.18, audit item O):
+                        // the listing-order path collects it on the
+                        // order form; the offer path silently stored ""
+                        // — the seller then had no way to reach the
+                        // buyer after release. Same rule both paths.
+                        val myPhone = Store.findUser(me)?.optString("phone") ?: ""
+                        if (myPhone.isEmpty()) {
+                            toast(Lang.t("phone_required"))
+                            acc.isEnabled = true
+                            return@setOnClickListener
+                        }
                         val total = of.optDouble("price") * of.optInt("qty")
                         // Same rule as listing orders: the deal goes to the
                         // ADMIN FIRST (PENDING_ADMIN) before anything else.
                         Store.add("orders", JSONObject()
                             .put("buyerEmail", me).put("buyerName", Store.sessionName ?: "")
-                            .put("buyerPhone", Store.findUser(me)?.optString("phone") ?: "")
+                            .put("buyerPhone", myPhone)
                             .put("buyerAddress", "").put("deliveryMethod", "pickup")
                             .put("sellerEmail", of.optString("offererEmail")).put("sellerName", of.optString("offererName"))
                             .put("offerId", of.optString("id"))
@@ -2343,22 +2550,91 @@ class MainActivity : AppCompatActivity() {
         Store.pendingJson?.let { JSONObject(it) }
     } catch (e: Exception) { null }
 
-    /** Validates the entered code against the pending flow (expiry + 5 attempts). */
-    private fun checkPendingCode(entered: String): Boolean {
+    /** OTP codes come from a CSPRNG (v1.0.18, audit item K) — the
+     *  default kotlin.random source is not suitable for security codes. */
+    private fun newOtpCode(): String =
+        (100000 + java.security.SecureRandom().nextInt(900000)).toString()
+
+    /** Per-flow TOTAL wrong-attempt ceiling (v1.0.18, audit item K):
+     *  resending a code resets the per-code counter but NEVER this one,
+     *  so unlimited resends cannot be turned into unlimited guesses. */
+    private val MAX_TOTAL_ATTEMPTS = 20
+
+    // ---------- sign-in throttling (v1.0.18, audit item K) ----------
+    // Per-email consecutive-failure counter with a PROGRESSIVE lockout:
+    // after 5 failures the wait doubles from 30s up to a 15-minute cap.
+    // A successful sign-in clears the counter. Stored in plain prefs —
+    // timestamps and a counter only, no secrets.
+    private fun throttlePrefs() = getSharedPreferences("palletpro_throttle", MODE_PRIVATE)
+
+    /** Seconds the caller must still wait, or 0 when not throttled. */
+    private fun throttleBlockedSeconds(scope: String, email: String): Long {
+        val p = throttlePrefs()
+        val fails = p.getInt("th_${scope}_${email}_n", 0)
+        if (fails < 5) return 0
+        val last = p.getLong("th_${scope}_${email}_t", 0L)
+        val waitSec = minOf(30L * (1L shl minOf(fails - 5, 5)), 900L)
+        val remainMs = last + waitSec * 1000L - System.currentTimeMillis()
+        return if (remainMs > 0) remainMs / 1000 + 1 else 0
+    }
+
+    private fun throttleFail(scope: String, email: String) {
+        val p = throttlePrefs()
+        val nKey = "th_${scope}_${email}_n"
+        p.edit()
+            .putInt(nKey, p.getInt(nKey, 0) + 1)
+            .putLong("th_${scope}_${email}_t", System.currentTimeMillis())
+            .apply()
+    }
+
+    private fun throttleReset(scope: String, email: String) {
+        val p = throttlePrefs()
+        p.edit().remove("th_${scope}_${email}_n")
+            .remove("th_${scope}_${email}_t").apply()
+    }
+
+    /** Reports (and enforces) a throttle block; true when blocked. */
+    private fun throttleBlocked(scope: String, email: String): Boolean {
+        val wait = throttleBlockedSeconds(scope, email)
+        if (wait <= 0) return false
+        toast(String.format(Lang.t("too_many_attempts"), wait))
+        return true
+    }
+
+    /**
+     * Validates the entered code against the pending flow.
+     * v1.0.18 (audit items K + O):
+     *  - the flow KIND must match the screen asking ([expectedKind]) —
+     *    a reset code can never complete a sign-up flow or vice versa;
+     *  - the code is MATCHED BEFORE any attempt is burned, so a correct
+     *    code entered on the last allowed attempt still succeeds (the
+     *    old order checked the cap first and rejected it);
+     *  - wrong guesses count against BOTH the per-code cap (5) and the
+     *    per-flow TOTAL cap (20) that resending does not reset.
+     */
+    private fun checkPendingCode(entered: String, expectedKind: String): Boolean {
         val p = pendingObj() ?: return false
+        if (p.optString("kind") != expectedKind) return false
         if (System.currentTimeMillis() > p.optLong("expiresAt")) {
             Store.pendingJson = null; return false
         }
-        val attempts = p.optInt("attempts")
-        if (attempts >= 5) {
+        if (entered == p.optString("code")) {
+            // Even a correct code is refused once the flow's TOTAL
+            // wrong-guess ceiling was hit — the flow is burned.
+            if (p.optInt("totalAttempts") >= MAX_TOTAL_ATTEMPTS) {
+                Store.pendingJson = null; return false
+            }
+            return true
+        }
+        val attempts = p.optInt("attempts") + 1
+        val total = p.optInt("totalAttempts") + 1
+        if (attempts >= 5 || total >= MAX_TOTAL_ATTEMPTS) {
             Store.pendingJson = null; return false
         }
-        if (entered != p.optString("code")) {
-            p.put("attempts", attempts + 1)
-            Store.pendingJson = p.toString()
-            return false
-        }
-        return true
+        p.put("attempts", attempts)
+        p.put("totalAttempts", total)
+        Store.pendingJson = p.toString()
+        return false
     }
 
     /**
@@ -2406,9 +2682,11 @@ class MainActivity : AppCompatActivity() {
         if (!requireMailConfigured()) return
         val email = p.optString("email")
         if (email.isEmpty()) return
-        val code = (100000..999999).random().toString()
+        val code = newOtpCode()
         p.put("code", code)
         p.put("expiresAt", System.currentTimeMillis() + 10 * 60 * 1000L)
+        // Only the PER-CODE counter resets for the new code; the
+        // per-flow totalAttempts (item K) deliberately carries over.
         p.put("attempts", 0)
         p.put("sentAt", System.currentTimeMillis())
         Store.pendingJson = p.toString()
@@ -2452,14 +2730,15 @@ class MainActivity : AppCompatActivity() {
             }
             // Codes go by REAL email only — no mail config, no code flow.
             if (!requireMailConfigured()) return@setOnClickListener
-            val code = (100000..999999).random().toString()
+            val code = newOtpCode()
             Store.pendingJson = JSONObject()
                 .put("kind", "signup").put("name", name).put("email", email)
                 .put("phone", phoneIn.text.toString().trim())
                 .put("role", if (roleGroup.checkedRadioButtonId == rbT.id) "trader" else "buyer")
                 .put("pwHash", saltedHash(pw)).put("code", code)
                 .put("expiresAt", System.currentTimeMillis() + 10 * 60 * 1000L)
-                .put("attempts", 0).put("sentAt", System.currentTimeMillis()).toString()
+                .put("attempts", 0).put("totalAttempts", 0)
+                .put("sentAt", System.currentTimeMillis()).toString()
             sendCodeOrReport(email, code)
             showRaw(verifyView())
         }
@@ -2479,19 +2758,29 @@ class MainActivity : AppCompatActivity() {
         val codeIn = input(Lang.t("field_code"), numeric = true); c.addView(codeIn)
         val btn = goldBtn(Lang.t("btn_verify"))
         btn.setOnClickListener {
-            if (!checkPendingCode(codeIn.text.toString().trim())) {
+            if (!checkPendingCode(codeIn.text.toString().trim(), "signup")) {
                 toast(Lang.t("code_wrong")); return@setOnClickListener
+            }
+            // Duplicate guard (v1.0.18, audit item N): the email was
+            // free when the code was sent, but an account may have
+            // appeared meanwhile (another flow, an admin action) —
+            // never create a second record for the same email.
+            if (Store.findUser(p.optString("email")) != null) {
+                Store.pendingJson = null
+                toast(Lang.t("email_taken"))
+                showTab("account")
+                return@setOnClickListener
             }
             Store.createAccount(
                 p.optString("name"), p.optString("email"), p.optString("phone"),
                 p.optString("role"), p.optString("pwHash"))
-            Store.sessionEmail = p.optString("email")
-            Store.sessionName = p.optString("name")
-            Store.sessionRole = p.optString("role")
             // SECOND ADMIN: a listed email lands in an admin session —
             // this sign-up completion was the one path missing the
             // promotion every other flow already had (v1.0.14 audit).
-            if (Store.isAdminEmail(p.optString("email"))) Store.sessionRole = "admin"
+            // Session persisted atomically (item K).
+            val finalRole =
+                if (Store.isAdminEmail(p.optString("email"))) "admin" else p.optString("role")
+            Store.setSession(p.optString("email"), p.optString("name"), finalRole)
             Store.rememberAccount(p.optString("email"))
             Store.pendingJson = null
             toast(Lang.t("welcome"))
@@ -2518,11 +2807,12 @@ class MainActivity : AppCompatActivity() {
             }
             // Codes go by REAL email only — no mail config, no code flow.
             if (!requireMailConfigured()) return@setOnClickListener
-            val code = (100000..999999).random().toString()
+            val code = newOtpCode()
             Store.pendingJson = JSONObject()
                 .put("kind", "reset").put("email", email).put("code", code)
                 .put("expiresAt", System.currentTimeMillis() + 10 * 60 * 1000L)
-                .put("attempts", 0).put("sentAt", System.currentTimeMillis()).toString()
+                .put("attempts", 0).put("totalAttempts", 0)
+                .put("sentAt", System.currentTimeMillis()).toString()
             sendCodeOrReport(email, code)
             showRaw(resetView()) { showRaw(forgotView(), "account") }
         }
@@ -2550,18 +2840,21 @@ class MainActivity : AppCompatActivity() {
         btn.setOnClickListener {
             val np = newPwIn.text.toString()
             if (np.length < 6) return@setOnClickListener
-            if (!checkPendingCode(codeIn.text.toString().trim())) {
+            if (!checkPendingCode(codeIn.text.toString().trim(), "reset")) {
                 toast(Lang.t("code_wrong")); return@setOnClickListener
             }
             val email = p.optString("email")
             Store.setUserPassword(email, saltedHash(np))
             val user = Store.findUser(email)
-            Store.sessionEmail = email
-            Store.sessionName = user?.optString("name") ?: ""
             val r = user?.optString("role") ?: ""
-            Store.sessionRole = if (r == "trader" || r == "buyer") r else null
             // SECOND ADMIN: a listed email lands in an admin session.
-            if (Store.isAdminEmail(email)) Store.sessionRole = "admin"
+            // Session persisted atomically (v1.0.18, item K).
+            val finalRole = when {
+                Store.isAdminEmail(email) -> "admin"
+                r == "trader" || r == "buyer" -> r
+                else -> null
+            }
+            Store.setSession(email, user?.optString("name") ?: "", finalRole)
             Store.rememberAccount(email)
             Store.pendingJson = null
             toast(Lang.t("pw_updated"))
@@ -2591,17 +2884,26 @@ class MainActivity : AppCompatActivity() {
         if (!email.contains("@") || !email.contains(".")) {
             toast(Lang.t("invalid_gmail")); return
         }
+        // Progressive throttling (v1.0.18, audit item K): repeated
+        // password failures against this email lock further attempts
+        // for a growing delay.
+        if (throttleBlocked("signin", email)) return
         if (email == ApiConfig.OWNER_NOTIFICATION_EMAIL) {
             // The admin password is verified against the stored hash
             // ONLY (v1.0.17, audit fix #1 — the old constant-acceptance
             // migration is gone). A forgotten admin password is
             // recovered by emailed code from the admin unlock screen.
             if (!Store.verifyAdminPassword(pw)) {
+                throttleFail("signin", email)
                 toast(Lang.t("invalid_admin_pw")); return
             }
-            Store.sessionEmail = email
-            Store.sessionName = Lang.t("founder_name")
-            Store.sessionRole = "admin"
+            throttleReset("signin", email)
+            // Silent hash upgrade (item L): a legacy-format admin hash
+            // is re-stored as PBKDF2 after this successful verify.
+            Store.adminPwHash?.let {
+                if (hashNeedsUpgrade(it)) Store.adminPwHash = saltedHash(pw)
+            }
+            Store.setSession(email, Lang.t("founder_name"), "admin")
             Store.rememberAccount(email)
             toast(Lang.t("welcome"))
             showTab("account")
@@ -2625,20 +2927,22 @@ class MainActivity : AppCompatActivity() {
             toast(Lang.t("no_password_use_gmail")); return
         }
         if (!verifyPasswordHash(pw, stored)) {
+            throttleFail("signin", email)
             toast(Lang.t("invalid_password")); return
         }
-        // (v1.0.7: user passwords are stored SALTED — a legacy unsalted
-        // SHA-256 hash is upgraded to the salted format on this sign-in.)
-        if (!stored.contains(":")) {
+        throttleReset("signin", email)
+        // Silent hash upgrade (v1.0.18, audit item L): any legacy hash
+        // format (plain SHA-256, or the v1.0.7 salted SHA-256) is
+        // re-stored as PBKDF2 on this successful sign-in.
+        if (hashNeedsUpgrade(stored)) {
             Store.setUserPassword(email, saltedHash(pw))
         }
-        Store.sessionEmail = email
-        Store.sessionName = user.optString("name")
         Store.rememberAccount(email)
         // SECOND ADMIN: an email on the admins list gets a full admin
         // session however it signed in (here: email + own password).
+        // Session persisted atomically (item K).
         if (Store.isAdminEmail(email)) {
-            Store.sessionRole = "admin"
+            Store.setSession(email, user.optString("name"), "admin")
             toast(Lang.t("welcome"))
             showTab("account")
             return
@@ -2646,10 +2950,10 @@ class MainActivity : AppCompatActivity() {
         val role = user.optString("role")
         if (role != "trader" && role != "buyer") {
             // No role set yet: ask once on the post-login role screen.
-            Store.sessionRole = null
+            Store.setSession(email, user.optString("name"), null)
             showRaw(roleChoiceView())
         } else {
-            Store.sessionRole = role
+            Store.setSession(email, user.optString("name"), role)
             toast(Lang.t("welcome"))
             showTab("account")
         }
@@ -2807,11 +3111,12 @@ class MainActivity : AppCompatActivity() {
      *  co-admin unlock screen for accounts without a password yet). */
     private fun beginGmailCodeFlow(email: String) {
         if (!requireMailConfigured()) return
-        val code = (100000..999999).random().toString()
+        val code = newOtpCode()
         Store.pendingJson = JSONObject()
             .put("kind", "gmail").put("email", email).put("code", code)
             .put("expiresAt", System.currentTimeMillis() + 10 * 60 * 1000L)
-            .put("attempts", 0).put("sentAt", System.currentTimeMillis()).toString()
+            .put("attempts", 0).put("totalAttempts", 0)
+            .put("sentAt", System.currentTimeMillis()).toString()
         sendCodeOrReport(email, code)
         showRaw(gmailVerifyView())
     }
@@ -2854,13 +3159,22 @@ class MainActivity : AppCompatActivity() {
         val btn = goldBtn(Lang.t("btn_admin_login"))
         btn.setOnClickListener {
             val pw = pwIn.text.toString()
+            // Progressive throttling (v1.0.18, audit item K) — the
+            // admin unlock is the most sensitive password prompt in
+            // the app, so it gets the same lockout as sign-in.
+            if (throttleBlocked("adminunlock", email)) return@setOnClickListener
             if (isPrimary) {
                 if (!Store.verifyAdminPassword(pw)) {
+                    throttleFail("adminunlock", email)
                     toast(Lang.t("invalid_admin_pw")); return@setOnClickListener
                 }
-                Store.sessionEmail = email
-                Store.sessionName = Lang.t("founder_name")
-                Store.sessionRole = "admin"
+                throttleReset("adminunlock", email)
+                // Silent hash upgrade (item L): legacy admin hash
+                // formats are re-stored as PBKDF2 on success.
+                Store.adminPwHash?.let {
+                    if (hashNeedsUpgrade(it)) Store.adminPwHash = saltedHash(pw)
+                }
+                Store.setSession(email, Lang.t("founder_name"), "admin")
             } else {
                 val user = Store.findUser(email)
                 val stored = user?.optString("pwHash") ?: ""
@@ -2868,13 +3182,13 @@ class MainActivity : AppCompatActivity() {
                     toast(Lang.t("admin_unlock_use_code")); return@setOnClickListener
                 }
                 if (!verifyPasswordHash(pw, stored)) {
+                    throttleFail("adminunlock", email)
                     toast(Lang.t("invalid_password")); return@setOnClickListener
                 }
-                // Legacy unsalted hash: upgrade to the salted format.
-                if (!stored.contains(":")) Store.setUserPassword(email, saltedHash(pw))
-                Store.sessionEmail = email
-                Store.sessionName = user?.optString("name") ?: ""
-                Store.sessionRole = "admin"
+                throttleReset("adminunlock", email)
+                // Legacy hash formats upgrade to PBKDF2 (item L).
+                if (hashNeedsUpgrade(stored)) Store.setUserPassword(email, saltedHash(pw))
+                Store.setSession(email, user?.optString("name") ?: "", "admin")
             }
             Store.rememberAccount(email)
             toast(Lang.t("welcome"))
@@ -2900,8 +3214,10 @@ class MainActivity : AppCompatActivity() {
         return scrollOf(col)
     }
 
-    /** Validates a code against the pending ADMIN-recovery flow
-     *  (expiry + 5 attempts — the same rules as checkPendingCode). */
+    /** Validates a code against the pending ADMIN-recovery flow — the
+     *  same rules as checkPendingCode (v1.0.18): match BEFORE burning
+     *  an attempt, per-code cap 5, per-flow TOTAL cap that resends
+     *  never reset. */
     private fun checkAdminRecoveryCode(entered: String): Boolean {
         val p = try {
             Store.adminRecoveryJson?.let { JSONObject(it) }
@@ -2909,16 +3225,21 @@ class MainActivity : AppCompatActivity() {
         if (System.currentTimeMillis() > p.optLong("expiresAt")) {
             Store.adminRecoveryJson = null; return false
         }
-        val attempts = p.optInt("attempts")
-        if (attempts >= 5) {
+        if (entered == p.optString("code")) {
+            if (p.optInt("totalAttempts") >= MAX_TOTAL_ATTEMPTS) {
+                Store.adminRecoveryJson = null; return false
+            }
+            return true
+        }
+        val attempts = p.optInt("attempts") + 1
+        val total = p.optInt("totalAttempts") + 1
+        if (attempts >= 5 || total >= MAX_TOTAL_ATTEMPTS) {
             Store.adminRecoveryJson = null; return false
         }
-        if (entered != p.optString("code")) {
-            p.put("attempts", attempts + 1)
-            Store.adminRecoveryJson = p.toString()
-            return false
-        }
-        return true
+        p.put("attempts", attempts)
+        p.put("totalAttempts", total)
+        Store.adminRecoveryJson = p.toString()
+        return false
     }
 
     /** Starts the PRIMARY admin's password recovery: a fresh 6-digit
@@ -2928,11 +3249,12 @@ class MainActivity : AppCompatActivity() {
      *  honestly, exactly like the user code flows. */
     private fun startAdminRecovery() {
         if (!requireMailConfigured()) return
-        val code = (100000..999999).random().toString()
+        val code = newOtpCode()
         Store.adminRecoveryJson = JSONObject()
             .put("code", code)
             .put("expiresAt", System.currentTimeMillis() + 10 * 60 * 1000L)
-            .put("attempts", 0).put("sentAt", System.currentTimeMillis()).toString()
+            .put("attempts", 0).put("totalAttempts", 0)
+            .put("sentAt", System.currentTimeMillis()).toString()
         sendCodeOrReport(ApiConfig.OWNER_NOTIFICATION_EMAIL, code)
         showRaw(adminRecoveryView())
     }
@@ -2951,9 +3273,11 @@ class MainActivity : AppCompatActivity() {
             return
         }
         if (!requireMailConfigured()) return
-        val code = (100000..999999).random().toString()
+        val code = newOtpCode()
         p.put("code", code)
         p.put("expiresAt", System.currentTimeMillis() + 10 * 60 * 1000L)
+        // Per-code counter resets for the new code; totalAttempts
+        // (v1.0.18, item K) deliberately carries over.
         p.put("attempts", 0)
         p.put("sentAt", System.currentTimeMillis())
         Store.adminRecoveryJson = p.toString()
@@ -2993,9 +3317,8 @@ class MainActivity : AppCompatActivity() {
             }
             Store.adminPwHash = saltedHash(np)
             Store.adminRecoveryJson = null
-            Store.sessionEmail = ApiConfig.OWNER_NOTIFICATION_EMAIL
-            Store.sessionName = Lang.t("founder_name")
-            Store.sessionRole = "admin"
+            Store.setSession(
+                ApiConfig.OWNER_NOTIFICATION_EMAIL, Lang.t("founder_name"), "admin")
             Store.rememberAccount(ApiConfig.OWNER_NOTIFICATION_EMAIL)
             toast(Lang.t("pw_changed"))
             showTab("account")
@@ -3020,7 +3343,7 @@ class MainActivity : AppCompatActivity() {
         val codeIn = input(Lang.t("field_code"), numeric = true); c.addView(codeIn)
         val btn = goldBtn(Lang.t("btn_verify"))
         btn.setOnClickListener {
-            if (!checkPendingCode(codeIn.text.toString().trim())) {
+            if (!checkPendingCode(codeIn.text.toString().trim(), "gmail")) {
                 toast(Lang.t("code_wrong")); return@setOnClickListener
             }
             val email = p.optString("email")
@@ -3030,21 +3353,20 @@ class MainActivity : AppCompatActivity() {
             if (user != null) {
                 // ONE GMAIL = ONE ACCOUNT: an existing account is signed
                 // in — a second account for the same Gmail is never created.
-                Store.sessionEmail = email
-                Store.sessionName = user.optString("name")
+                // Session persisted atomically (v1.0.18, item K).
                 val r = user.optString("role")
                 if (Store.isAdminEmail(email)) {
                     // SECOND ADMIN: listed emails get a full admin session
                     // (here: via the Gmail verification-code flow).
-                    Store.sessionRole = "admin"
+                    Store.setSession(email, user.optString("name"), "admin")
                     toast(Lang.t("welcome"))
                     showTab("account")
                 } else if (r == "trader" || r == "buyer") {
-                    Store.sessionRole = r
+                    Store.setSession(email, user.optString("name"), r)
                     toast(Lang.t("welcome"))
                     showTab("account")
                 } else {
-                    Store.sessionRole = null
+                    Store.setSession(email, user.optString("name"), null)
                     showRaw(roleChoiceView())
                 }
             } else {
@@ -3084,11 +3406,9 @@ class MainActivity : AppCompatActivity() {
             // Verified by the Gmail code, so no password yet (empty hash);
             // the user can set one later from the Account tab.
             Store.createAccount(name, email, "", role, "")
-            Store.sessionEmail = email
-            Store.sessionName = name
-            Store.sessionRole = role
             // SECOND ADMIN: a freshly registered listed email is admin too.
-            if (Store.isAdminEmail(email)) Store.sessionRole = "admin"
+            // Session persisted atomically (v1.0.18, item K).
+            Store.setSession(email, name, if (Store.isAdminEmail(email)) "admin" else role)
             Store.rememberAccount(email)
             toast(Lang.t("welcome"))
             showTab("account")
@@ -3194,6 +3514,7 @@ class MainActivity : AppCompatActivity() {
             .setPositiveButton(Lang.t("btn_save"), null)
             .setNegativeButton(Lang.t("btn_cancel"), null)
             .create()
+        var savedProfile = false
         dialog.setOnShowListener {
             dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
                 val name = nameIn.text.toString().trim()
@@ -3203,6 +3524,7 @@ class MainActivity : AppCompatActivity() {
                 // crop is now unreferenced — delete it, no orphans.
                 if (profileImageRef != curPhoto) deleteCropTemp(curPhoto)
                 Store.sessionName = name
+                savedProfile = true
                 toast(Lang.t("profile_saved"))
                 dialog.dismiss()
                 showTab("account")
@@ -3211,6 +3533,15 @@ class MainActivity : AppCompatActivity() {
                 // Cancelling with an unsaved new pick deletes its temp crop.
                 if (profileImageRef != curPhoto) deleteCropTemp(profileImageRef)
                 dialog.dismiss()
+            }
+        }
+        // Dismissing by tapping OUTSIDE or pressing back bypasses the
+        // negative button (v1.0.18, audit item H): an unsaved pick's
+        // temp crop must be deleted on EVERY unsaved exit path.
+        dialog.setOnDismissListener {
+            if (!savedProfile && profileImageRef != curPhoto &&
+                profileImageRef != profileOrigRef) {
+                deleteCropTemp(profileImageRef)
             }
         }
         dialog.show()
@@ -3852,8 +4183,23 @@ class MainActivity : AppCompatActivity() {
                     val payer = payerIn.text.toString().trim()
                     val from = fromIn.text.toString().trim()
                     val shot = proofState(orderId).ref
-                    if (txn.isEmpty() || payer.isEmpty() || shot.isEmpty()) {
+                    // ALL fields required (v1.0.18, audit item O): the
+                    // paid-from account was demanded by the admin's own
+                    // instructions but not enforced here.
+                    if (txn.isEmpty() || payer.isEmpty() || from.isEmpty() || shot.isEmpty()) {
                         toast(Lang.t("proof_required")); return@setOnClickListener
+                    }
+                    // FRESH state re-check inside the handler (v1.0.18,
+                    // audit item A): the card was built earlier — the
+                    // order may have been cancelled/advanced meanwhile,
+                    // and only THIS order's buyer may submit its proof.
+                    val freshOrder = Store.find("orders", orderId)
+                    if (freshOrder == null ||
+                        freshOrder.optString("status") != "PAYMENT_REQUESTED" ||
+                        freshOrder.optString("buyerEmail") != Store.sessionEmail) {
+                        toast(Lang.t("generic_error"))
+                        showTab("account")
+                        return@setOnClickListener
                     }
                     // The screenshot is now the ORDER's proof image:
                     // drop the picker state WITHOUT deleting the file.
@@ -4146,7 +4492,9 @@ class MainActivity : AppCompatActivity() {
                 .put("senderName", Store.sessionName ?: "")
                 .put("text", text))
             Store.notify(otherEmail, Lang.t("n_chat_message") + " " + o.optString("title"))
-            pushSystemNotification("PALLET PRO", Lang.t("n_chat_message") + " " + o.optString("title"))
+            // No system notification for the SENDER's own message
+            // (v1.0.18, audit item D) — the in-app record above is for
+            // the other party; the sender is already looking at the chat.
             showRaw(chatView(orderId))
         }
         inputRow.addView(send)
@@ -4619,6 +4967,8 @@ class MainActivity : AppCompatActivity() {
             val delB = darkBtn(Lang.t("btn_delete"))
             delB.setOnClickListener {
                 if (!isAdminSession()) return@setOnClickListener
+                // The listing's crop file goes with it (v1.0.18, item H).
+                deleteCropTemp(l.optString("image"))
                 Store.remove("listings", l.optString("id"))
                 toast(Lang.t("deleted_msg")); showTab("account")
             }
@@ -4642,6 +4992,8 @@ class MainActivity : AppCompatActivity() {
             val delB = darkBtn(Lang.t("btn_delete"))
             delB.setOnClickListener {
                 if (!isAdminSession()) return@setOnClickListener
+                // The request's crop file goes with it (v1.0.18, item H).
+                deleteCropTemp(r.optString("image"))
                 Store.remove("requests", r.optString("id"))
                 toast(Lang.t("deleted_msg")); showTab("account")
             }
@@ -4714,6 +5066,10 @@ class MainActivity : AppCompatActivity() {
                     .setTitle(Lang.t("btn_cancel_order"))
                     .setMessage(Lang.t("confirm_cancel_msg"))
                     .setPositiveButton(Lang.t("btn_cancel_order")) { _, _ ->
+                        // Live gate INSIDE the handler (v1.0.18, audit
+                        // item A): the admin session is re-verified at
+                        // action time, not only when the card was built.
+                        if (!isAdminSession()) return@setPositiveButton
                         val fresh = Store.find("orders", o.optString("id")) ?: o
                         if (fresh.optString("status") != "CANCELLED") {
                             restoreOrderStock(fresh)
@@ -4738,6 +5094,8 @@ class MainActivity : AppCompatActivity() {
                     .setTitle(Lang.t("btn_delete_order"))
                     .setMessage(Lang.t("confirm_delete_order"))
                     .setPositiveButton(Lang.t("btn_delete")) { _, _ ->
+                        // Live admin gate inside the handler (v1.0.18, item A).
+                        if (!isAdminSession()) return@setPositiveButton
                         // FULL CLEANUP (v1.0.17, audit fix #12): the
                         // delete used to be silent and left orphans.
                         // Now BOTH parties are notified, the order's
@@ -4772,6 +5130,13 @@ class MainActivity : AppCompatActivity() {
             // can now contact each other (the per-order chat opens too).
             // releasedAt is stamped for the background release
             // notification's watermark (v1.0.17, audit fix #10).
+            // Defense-in-depth (v1.0.18, audit item A): the release
+            // itself re-verifies the live admin session AND the fresh
+            // order status, whatever path reached it.
+            if (!isAdminSession()) return
+            val freshRel = Store.find("orders", o.optString("id")) ?: return
+            val relStatus = freshRel.optString("status")
+            if (relStatus != "PROOF_SUBMITTED" && relStatus != "AWAITING") return
             Store.update("orders", o.optString("id")) {
                 it.put("status", "RELEASED")
                 it.put("releasedAt", System.currentTimeMillis())
@@ -4780,7 +5145,9 @@ class MainActivity : AppCompatActivity() {
                 Lang.t("n_payment_confirmed_seller") + " — " + o.optString("title"))
             Store.notify(o.optString("buyerEmail"),
                 Lang.t("n_payment_confirmed_buyer") + " — " + o.optString("title"))
-            pushSystemNotification("PALLET PRO", Lang.t("admin_confirmed_msg"))
+            // No system notification to the ADMIN himself for his own
+            // action (v1.0.18, audit item D) — the parties' system
+            // notifications come from the background job.
             toast(Lang.t("admin_confirmed_msg"))
             showTab("account")
         }
@@ -4807,6 +5174,18 @@ class MainActivity : AppCompatActivity() {
                         .setTitle(Lang.t("admin_accept"))
                         .setMessage(summary)
                         .setPositiveButton(Lang.t("btn_send_msg")) { _, _ ->
+                            // Live gates INSIDE the handler (v1.0.18,
+                            // audit item A): admin session re-verified,
+                            // and the order must STILL be awaiting the
+                            // admin's first decision.
+                            if (!isAdminSession()) return@setPositiveButton
+                            val freshSend = Store.find("orders", o.optString("id"))
+                            if (freshSend == null ||
+                                (freshSend.optString("status") != "PENDING_ADMIN" &&
+                                    freshSend.optString("status") != "HELD")) {
+                                showTab("account")
+                                return@setPositiveButton
+                            }
                             // Recomputed at SEND time (never a stale
                             // snapshot): all currently active methods.
                             val payInfo = payInfoText()
@@ -4816,7 +5195,9 @@ class MainActivity : AppCompatActivity() {
                                     String.format(Lang.t("pay_instructions_full"), money(o.optDouble("commission"))) +
                                     "\n" + payInfo + "\n" + Lang.t("pay_instructions_send"),
                                 o.optString("id"), "PAYMENT_REQUEST")
-                            pushSystemNotification("PALLET PRO", Lang.t("n_payment_request") + " " + o.optString("title"))
+                            // No system notification to the admin for
+                            // his own send (item D) — the buyer's is
+                            // in-app above (+ background job).
                             toast(Lang.t("saved_msg"))
                             showTab("account")
                         }
@@ -4893,11 +5274,35 @@ class MainActivity : AppCompatActivity() {
                         setHintTextColor(Color.parseColor("#8A7B63"))
                         setPadding(dp(12), dp(10), dp(12), dp(10))
                     }
-                    AlertDialog.Builder(this)
+                    // Manual positive-button wiring (v1.0.18, audit
+                    // item O): the reject REQUIRES an explanation —
+                    // an empty comment keeps the dialog OPEN with a
+                    // hint instead of silently rejecting with no
+                    // reason (the old auto-dismiss also accepted an
+                    // empty comment). Item A: live admin + fresh
+                    // status checks run before anything is applied.
+                    val dlg = AlertDialog.Builder(this)
                         .setTitle(Lang.t("admin_reject_comment"))
                         .setView(commentIn)
-                        .setPositiveButton(Lang.t("admin_reject_comment")) { _, _ ->
+                        .setPositiveButton(Lang.t("admin_reject_comment"), null)
+                        .setNegativeButton(Lang.t("btn_cancel"), null)
+                        .create()
+                    dlg.setOnShowListener {
+                        dlg.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                            if (!isAdminSession()) return@setOnClickListener
                             val comment = commentIn.text.toString().trim()
+                            if (comment.isEmpty()) {
+                                toast(Lang.t("comment_required"))
+                                return@setOnClickListener
+                            }
+                            val fresh = Store.find("orders", o.optString("id"))
+                            if (fresh == null ||
+                                (fresh.optString("status") != "PROOF_SUBMITTED" &&
+                                    fresh.optString("status") != "AWAITING")) {
+                                dlg.dismiss()
+                                showTab("account")
+                                return@setOnClickListener
+                            }
                             // Back to PAYMENT_REQUESTED: the buyer sees my
                             // comment and can re-submit a corrected proof.
                             Store.update("orders", o.optString("id")) {
@@ -4908,10 +5313,11 @@ class MainActivity : AppCompatActivity() {
                                 Lang.t("n_proof_rejected") + " " + comment + " · " +
                                     Lang.t("n_proof_rejected_retry") + " — " + o.optString("title"))
                             toast(Lang.t("saved_msg"))
+                            dlg.dismiss()
                             showTab("account")
                         }
-                        .setNegativeButton(Lang.t("btn_cancel"), null)
-                        .show()
+                    }
+                    dlg.show()
                 }
                 c.addView(reject)
                 // Quick action «المبلغ ناقص»: the transfer arrived SHORT.
@@ -4940,29 +5346,49 @@ class MainActivity : AppCompatActivity() {
                         setPadding(dp(12), dp(10), dp(12), dp(10))
                     }
                     box.addView(amountIn); box.addView(noteIn)
-                    AlertDialog.Builder(this)
+                    // Manual positive-button wiring (v1.0.18, audit
+                    // item O): validation happens BEFORE dismiss — an
+                    // invalid amount keeps the dialog OPEN (the old
+                    // auto-dismiss closed it and merely toasted, so the
+                    // admin lost the note he had typed). Item A: live
+                    // admin + fresh status checks before applying.
+                    val dlg = AlertDialog.Builder(this)
                         .setTitle(Lang.t("admin_shortfall"))
                         .setView(box)
-                        .setPositiveButton(Lang.t("btn_send_msg")) { _, _ ->
+                        .setPositiveButton(Lang.t("btn_send_msg"), null)
+                        .setNegativeButton(Lang.t("btn_cancel"), null)
+                        .create()
+                    dlg.setOnShowListener {
+                        dlg.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                            if (!isAdminSession()) return@setOnClickListener
                             val missing = amountIn.text.toString().toDoubleOrNull() ?: 0.0
                             if (missing <= 0) {
                                 toast(Lang.t("shortfall_required"))
-                            } else {
-                                val note = noteIn.text.toString().trim()
-                                val msg = String.format(Lang.t("n_shortfall"), money(missing)) +
-                                    if (note.isNotEmpty()) " — " + note else ""
-                                Store.update("orders", o.optString("id")) {
-                                    it.put("status", "PAYMENT_REQUESTED")
-                                    it.put("adminComment", msg)
-                                }
-                                Store.notify(o.optString("buyerEmail"),
-                                    msg + " — " + o.optString("title"))
-                                toast(Lang.t("saved_msg"))
-                                showTab("account")
+                                return@setOnClickListener
                             }
+                            val fresh = Store.find("orders", o.optString("id"))
+                            if (fresh == null ||
+                                (fresh.optString("status") != "PROOF_SUBMITTED" &&
+                                    fresh.optString("status") != "AWAITING")) {
+                                dlg.dismiss()
+                                showTab("account")
+                                return@setOnClickListener
+                            }
+                            val note = noteIn.text.toString().trim()
+                            val msg = String.format(Lang.t("n_shortfall"), money(missing)) +
+                                if (note.isNotEmpty()) " — " + note else ""
+                            Store.update("orders", o.optString("id")) {
+                                it.put("status", "PAYMENT_REQUESTED")
+                                it.put("adminComment", msg)
+                            }
+                            Store.notify(o.optString("buyerEmail"),
+                                msg + " — " + o.optString("title"))
+                            toast(Lang.t("saved_msg"))
+                            dlg.dismiss()
+                            showTab("account")
                         }
-                        .setNegativeButton(Lang.t("btn_cancel"), null)
-                        .show()
+                    }
+                    dlg.show()
                 }
                 c.addView(shortfall)
                 c.addView(cancelBtn())
@@ -4972,8 +5398,16 @@ class MainActivity : AppCompatActivity() {
                 c.addView(tv(Lang.t("status_cancelled"), 13f, true, Color.parseColor("#C0392B")))
                 c.addView(deleteBtn())
             }
-            else -> {
+            "RELEASED" -> {
                 c.addView(tv(Lang.t("status_released"), 13f, true, Color.parseColor("#1E8449")))
+                c.addView(deleteBtn())
+            }
+            else -> {
+                // Unknown/future status (v1.0.18, audit item O): a
+                // NEUTRAL label — the old catch-all else labeled every
+                // unrecognized status as «RELEASED», which lies about
+                // the deal state in the one place truth matters most.
+                c.addView(tv(Lang.t("status_other"), 13f, true, Color.parseColor("#8A6800")))
                 c.addView(deleteBtn())
             }
         }
@@ -4997,6 +5431,10 @@ class MainActivity : AppCompatActivity() {
         c.addView(editPhotoRow(l.optString("image")))
         val save = goldBtn(Lang.t("btn_save"))
         save.setOnClickListener {
+            // Live admin gate inside the handler (v1.0.18, audit item
+            // A): the view-level gate ran when the form was built; the
+            // session may have been demoted/signed out since.
+            if (!isAdminSession()) return@setOnClickListener
             val newImage = editImageRef
             val oldImage = l.optString("image")
             Store.update("listings", id) {
@@ -5029,6 +5467,8 @@ class MainActivity : AppCompatActivity() {
         val targetIn = input(Lang.t("req_target"), numeric = true).apply { setText(r.optDouble("targetPrice").toString()) }; c.addView(targetIn)
         val save = goldBtn(Lang.t("btn_save"))
         save.setOnClickListener {
+            // Live admin gate inside the handler (v1.0.18, audit item A).
+            if (!isAdminSession()) return@setOnClickListener
             Store.update("requests", id) {
                 it.put("qty", qtyIn.text.toString().toIntOrNull() ?: r.optInt("qty"))
                 it.put("city", cityIn.text.toString().trim())
@@ -5077,7 +5517,10 @@ class MainActivity : AppCompatActivity() {
     private fun runAutoUpdateCheck() {
         if (updateCheckInFlight) return
         updateCheckInFlight = true
-        Store.lastUpdateCheckTs = System.currentTimeMillis()
+        // The throttle timestamp is NOT stamped here (v1.0.18, audit
+        // item J): UpdateChecker.runCheck records it only after a
+        // SUCCESSFUL check, so a failed attempt never suppresses the
+        // next retry for the whole throttle window.
         Thread {
             try {
                 val out = UpdateChecker.runCheck(this)
@@ -5130,14 +5573,20 @@ class MainActivity : AppCompatActivity() {
         AlertDialog.Builder(this)
             .setTitle(Lang.t("update_title"))
             .setMessage(String.format(Lang.t("update_msg"), "v$version"))
-            .setPositiveButton(Lang.t("update_now")) { _, _ -> downloadUpdate(apkUrl) }
+            .setPositiveButton(Lang.t("update_now")) { _, _ -> downloadUpdate(apkUrl, version) }
             .setNegativeButton(Lang.t("update_later"), null)
             .show()
     }
 
     /** Downloads the APK INSIDE the app (cache dir, never public Downloads)
-     *  with a visible 0% -> 100% progress bar, then opens the installer. */
-    private fun downloadUpdate(apkUrl: String) {
+     *  with a visible 0% -> 100% progress bar, then opens the installer.
+     *  The downloaded file is VERIFIED before the installer opens
+     *  (v1.0.18, audit item J): its byte count must equal the response
+     *  Content-Length (when the server sent one) and the APK's own
+     *  parsed versionName must equal [expectedVersion] — a truncated
+     *  download or a stale/mismatched asset is deleted and reported,
+     *  never handed to the installer. */
+    private fun downloadUpdate(apkUrl: String, expectedVersion: String) {
         val bar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
             max = 100; progress = 0
         }
@@ -5179,6 +5628,28 @@ class MainActivity : AppCompatActivity() {
                             }
                         }
                     }
+                }
+                // VERIFY before installing (item J): exact byte count
+                // when the length is known, and the APK's own version
+                // must be the version the user confirmed.
+                if (total > 0 && downloaded != total) {
+                    outFile.delete()
+                    throw Exception("truncated download: $downloaded of $total bytes")
+                }
+                val archiveVersion = try {
+                    if (android.os.Build.VERSION.SDK_INT >= 33) {
+                        packageManager.getPackageArchiveInfo(
+                            outFile.absolutePath,
+                            android.content.pm.PackageManager.PackageInfoFlags.of(0L)
+                        )?.versionName
+                    } else {
+                        @Suppress("DEPRECATION")
+                        packageManager.getPackageArchiveInfo(outFile.absolutePath, 0)?.versionName
+                    }
+                } catch (e: Exception) { null }
+                if (archiveVersion == null || archiveVersion != expectedVersion) {
+                    outFile.delete()
+                    throw Exception("APK version mismatch: got $archiveVersion, expected $expectedVersion")
                 }
                 runOnUiThread { dialog.dismiss(); installUpdate(outFile) }
             } catch (e: Exception) {

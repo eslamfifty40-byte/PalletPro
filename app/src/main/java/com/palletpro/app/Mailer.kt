@@ -25,8 +25,21 @@ import javax.net.ssl.SSLSocketFactory
  */
 object Mailer {
 
-    fun isConfigured(): Boolean =
-        !Store.mailUser.isNullOrBlank() && !Store.mailAppPassword.isNullOrBlank()
+    /**
+     * Mail counts as configured ONLY when a sender Gmail was actually
+     * STORED from the admin panel and it matches the effective sending
+     * address, and an app password is present (v1.0.18, audit item B).
+     * The old check read Store.mailUser, whose getter silently falls
+     * back to the ApiConfig.SMTP_USER constant — so an app password
+     * stored for a DIFFERENT Gmail made mail look configured while every
+     * send failed AUTH. Now the stored sender must be the account the
+     * password belongs to (the panel always saves the pair together).
+     */
+    fun isConfigured(): Boolean {
+        val stored = Store.mailUserStored?.takeIf { it.isNotBlank() } ?: return false
+        if (!stored.equals(fromAddress(), ignoreCase = true)) return false
+        return !Store.mailAppPassword.isNullOrBlank()
+    }
 
     /** The effective sending address (admin-configured or the default). */
     fun fromAddress(): String = Store.mailUser?.takeIf { it.isNotBlank() } ?: ApiConfig.MAIL_FROM

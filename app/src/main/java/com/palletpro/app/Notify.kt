@@ -14,6 +14,28 @@ import android.os.Build
 object Notify {
     private const val CHANNEL = "palletpro"
 
+    /** Intent extra on a regular notification's tap action: open the
+     *  app straight into the notifications tab (v1.0.18, audit item O —
+     *  regular posts previously had no tap target at all). */
+    const val EXTRA_OPEN_TAB = "palletpro_open_tab"
+
+    private const val ID_PREFS = "palletpro_notify"
+
+    /**
+     * Stable, monotonically increasing notification ids (v1.0.18, audit
+     * item D): the old `(now % 100000)` id collided whenever two posts
+     * landed in the same 100-second window (and across the daily wrap),
+     * so one notification silently replaced another. Ids now come from
+     * a persisted counter starting well above the fixed update id.
+     */
+    @Synchronized
+    private fun nextId(ctx: Context): Int {
+        val p = ctx.getSharedPreferences(ID_PREFS, Context.MODE_PRIVATE)
+        val next = p.getInt("next_id", 10000)
+        p.edit().putInt("next_id", next + 1).apply()
+        return next
+    }
+
     fun ensureChannel(ctx: Context) {
         if (Build.VERSION.SDK_INT >= 26) {
             ctx.getSystemService(NotificationManager::class.java)?.createNotificationChannel(
@@ -27,6 +49,15 @@ object Notify {
         if (Build.VERSION.SDK_INT >= 33 &&
             ctx.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) return
+        val id = nextId(ctx)
+        val intent = Intent(ctx, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            putExtra(EXTRA_OPEN_TAB, "notifs")
+        }
+        val pi = PendingIntent.getActivity(
+            ctx, id, intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
         val builder = if (Build.VERSION.SDK_INT >= 26) {
             Notification.Builder(ctx, CHANNEL)
         } else {
@@ -36,10 +67,10 @@ object Notify {
             .setSmallIcon(R.mipmap.ic_launcher)
             .setContentTitle(title)
             .setContentText(text)
+            .setContentIntent(pi)
             .setAutoCancel(true)
             .build()
-        ctx.getSystemService(NotificationManager::class.java)
-            ?.notify((System.currentTimeMillis() % 100000).toInt(), n)
+        ctx.getSystemService(NotificationManager::class.java)?.notify(id, n)
     }
 
     /** Fixed id for the update notification: re-posts replace, never stack. */

@@ -12,7 +12,9 @@ import java.security.KeyStore
 import java.security.MessageDigest
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
+import javax.crypto.Mac
 import javax.crypto.SecretKey
+import javax.crypto.SecretKeySpec
 import javax.crypto.spec.GCMParameterSpec
 
 /**
@@ -83,39 +85,91 @@ fun sha256Hex(input: String): String =
     MessageDigest.getInstance("SHA-256").digest(input.toByteArray(Charsets.UTF_8))
         .joinToString("") { "%02x".format(it) }
 
+private fun bytesToHex(bytes: ByteArray): String =
+    bytes.joinToString("") { "%02x".format(it) }
+
+private fun hexToBytes(hex: String): ByteArray =
+    ByteArray(hex.length / 2) { hex.substring(it * 2, it * 2 + 2).toInt(16).toByte() }
+
+private const val PBKDF2_ITERATIONS = 100_000
+
 /**
- * Salted SHA-256 for the ADMIN password, stored as "saltHex:hashHex" where
- * hashHex = SHA-256(saltHex + password). A fresh random salt is generated
- * on every call, so re-storing the same password yields a new value.
+ * PBKDF2-HmacSHA256 (RFC 2898) with a 32-byte derived key, implemented
+ * directly on [Mac] so it works on every supported API level (the
+ * SecretKeyFactory "PBKDF2WithHmacSHA256" algorithm needs API 26).
+ * One block suffices because the derived-key length equals hLen (32).
  */
-fun saltedHash(pw: String): String {
-    val salt = ByteArray(16)
-        .also { java.security.SecureRandom().nextBytes(it) }
-        .joinToString("") { "%02x".format(it) }
-    return salt + ":" + sha256Hex(salt + pw)
+private fun pbkdf2Hex(pw: String, salt: ByteArray, iterations: Int): String {
+    val mac = Mac.getInstance("HmacSHA256")
+    val pwBytes = pw.toByteArray(Charsets.UTF_8)
+    // SecretKeySpec rejects a zero-length key; an empty password maps to
+    // a single zero byte (HMAC pads short keys anyway).
+    mac.init(SecretKeySpec(if (pwBytes.isEmpty()) byteArrayOf(0) else pwBytes, "HmacSHA256"))
+    mac.update(salt)
+    var u = mac.doFinal(byteArrayOf(0, 0, 0, 1))
+    val t = u.copyOf()
+    for (i in 1 until iterations) {
+        u = mac.doFinal(u)
+        for (j in t.indices) t[j] = (t[j].toInt() xor u[j].toInt()).toByte()
+    }
+    return bytesToHex(t)
 }
 
 /**
- * Verifies [pw] against a stored ADMIN hash in either format:
- * the salted "salt:hash" format, or the legacy plain SHA-256 hex that
- * older versions stored (so existing installs keep working).
+ * Password hash for the ADMIN password and user accounts, stored as
+ * "pbkdf2:<iterations>:<saltHex>:<hashHex>" (v1.0.18: PBKDF2-HmacSHA256,
+ * 100k iterations, fresh 16-byte random salt on every call).
+ */
+fun saltedHash(pw: String): String {
+    val salt = ByteArray(16).also { java.security.SecureRandom().nextBytes(it) }
+    return "pbkdf2:$PBKDF2_ITERATIONS:${bytesToHex(salt)}:" +
+        pbkdf2Hex(pw, salt, PBKDF2_ITERATIONS)
+}
+
+/** True when [stored] is not a current-format (PBKDF2) hash and should be
+ *  re-hashed with [saltedHash] after a successful verification. */
+fun hashNeedsUpgrade(stored: String): Boolean =
+    stored.isNotEmpty() && !stored.startsWith("pbkdf2:")
+
+/**
+ * Verifies [pw] against a stored ADMIN hash in any known format:
+ *  - current: "pbkdf2:<iterations>:<saltHex>:<hashHex>" (v1.0.18+);
+ *  - legacy salted: "saltHex:hashHex" = SHA-256(saltHex + pw) (v1.0.7+);
+ *  - legacy plain SHA-256 hex (pre-v1.0.7).
+ * Comparisons use MessageDigest.isEqual (constant-time for equal lengths).
  */
 fun verifyAdminHash(pw: String, stored: String): Boolean {
+    if (stored.startsWith("pbkdf2:")) {
+        val parts = stored.split(":")
+        if (parts.size != 4) return false
+        val iterations = parts[1].toIntOrNull() ?: return false
+        if (iterations <= 0) return false
+        val salt = try { hexToBytes(parts[2]) } catch (e: Exception) { return false }
+        val calc = pbkdf2Hex(pw, salt, iterations)
+        return MessageDigest.isEqual(
+            calc.toByteArray(Charsets.UTF_8), parts[3].toByteArray(Charsets.UTF_8)
+        )
+    }
     val sep = stored.indexOf(':')
     return if (sep > 0) {
         val salt = stored.substring(0, sep)
-        stored.substring(sep + 1) == sha256Hex(salt + pw)
+        val calc = sha256Hex(salt + pw)
+        MessageDigest.isEqual(
+            calc.toByteArray(Charsets.UTF_8), stored.substring(sep + 1).toByteArray(Charsets.UTF_8)
+        )
     } else {
-        stored == sha256Hex(pw)
+        MessageDigest.isEqual(
+            sha256Hex(pw).toByteArray(Charsets.UTF_8), stored.toByteArray(Charsets.UTF_8)
+        )
     }
 }
 
 /**
- * Same dual-format verification for USER account passwords (v1.0.7):
- * current accounts store saltedHash() output ("salt:hash"); accounts
- * created by older versions hold a legacy unsalted SHA-256 hex, which
- * still verifies here and is upgraded to the salted format on the next
- * successful sign-in (see MainActivity.attemptSignIn).
+ * Same multi-format verification for USER account passwords: current
+ * accounts store saltedHash() output (PBKDF2 since v1.0.18, salted
+ * SHA-256 in v1.0.7–v1.0.17); older accounts hold a legacy unsalted
+ * SHA-256 hex, which still verifies here and is upgraded to the current
+ * format on the next successful sign-in (see MainActivity.attemptSignIn).
  */
 fun verifyPasswordHash(pw: String, stored: String): Boolean =
     verifyAdminHash(pw, stored)

@@ -111,14 +111,18 @@ object UpdateChecker {
     }
 
     /**
-     * Runs one check NOW and records the attempt time. A found update is
-     * remembered in [Store.pendingUpdateVersion]; a stale remembered
-     * update that is no longer newer than the installed version (e.g.
-     * after the user updated through another path) is cleared.
+     * Runs one check NOW. The throttle timestamp is recorded ONLY on a
+     * SUCCESSFUL check (v1.0.18, audit item J): recording the attempt
+     * time up front meant a single failed fetch (airplane mode, rate
+     * limit) suppressed every retry for the full 30-minute throttle
+     * window. A found update is remembered in
+     * [Store.pendingUpdateVersion]; a stale remembered update that is
+     * no longer newer than the installed version (e.g. after the user
+     * updated through another path) is cleared.
      */
     fun runCheck(ctx: Context): Outcome {
-        Store.lastUpdateCheckTs = System.currentTimeMillis()
         val tag = fetchLatestTag() ?: return Outcome(Status.FAILED, null)
+        Store.lastUpdateCheckTs = System.currentTimeMillis()
         val installed = installedVersion(ctx)
         return if (isNewer(tag, installed)) {
             Store.pendingUpdateVersion = tag

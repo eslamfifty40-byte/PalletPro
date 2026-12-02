@@ -74,6 +74,7 @@ object Store {
         // Keystore key (see SecureStore). Legacy plaintext is migrated once.
         SecureStore.init()
         if (SecureStore.enabled) migratePlaintext()
+        else encryptionUnavailable = true // keystore failure honesty (v1.0.18, audit item M)
         // Seed the single admin (owner) password ONLY when no admin hash
         // exists at all (fresh installs): a fresh SALTED hash of the
         // initial password (ApiConfig.OWNER_ADMIN_PASSWORD) is stored,
@@ -149,12 +150,49 @@ object Store {
     private fun readFailed(key: String): Boolean =
         synchronized(failedReads) { key in failedReads }
 
+    // ---------- keystore-failure honesty (v1.0.18, audit item M) ----------
+    // If SecureStore.encrypt fails (Keystore unavailable/broken), a write
+    // must NOT silently vanish — and must NEVER fall back to plaintext on
+    // disk either. The value is kept in this in-memory map for the rest
+    // of the process (reads consult it FIRST, so the app keeps working),
+    // and [encryptionUnavailable] is raised so the UI can show a visible
+    // warning that data will not survive an app restart. Nothing here is
+    // ever persisted unencrypted.
+    @Volatile
+    var encryptionUnavailable: Boolean = false
+        private set
+
+    private val memFallback = mutableMapOf<String, String>()
+
+    private fun memGet(key: String): String? =
+        synchronized(memFallback) { memFallback[key] }
+
+    /** Encrypts [plain] for [key]; on failure keeps it in memory, flags
+     *  the failure, and returns null (caller skips the prefs write). */
+    private fun encryptOrFallback(key: String, plain: String): String? {
+        val enc = SecureStore.encrypt(plain)
+        if (enc == null) {
+            encryptionUnavailable = true
+            synchronized(memFallback) { memFallback[key] = plain }
+        } else {
+            synchronized(memFallback) { memFallback.remove(key) }
+        }
+        return enc
+    }
+
+    private fun memRemove(key: String) {
+        synchronized(memFallback) { memFallback.remove(key) }
+    }
+
     // ---------- generic JSON collection helpers (ENCRYPTED at rest) ----------
-    // SECURITY (v1.0.7 audit): there is NO plaintext fallback anywhere.
-    // Values are only ever written as AES-GCM ciphertext; if encryption
-    // were unavailable the write is dropped rather than persisted in
-    // plaintext, and reads of undecryptable values yield empty/null.
+    // SECURITY (v1.0.7 audit): there is NO plaintext fallback ON DISK.
+    // Values are only ever persisted as AES-GCM ciphertext; if encryption
+    // is unavailable the value lives in memory only (see item M above),
+    // and reads of undecryptable stored values yield empty/null.
     private fun getArr(key: String): JSONArray {
+        memGet(key)?.let { plain ->
+            return try { JSONArray(plain) } catch (e: Exception) { JSONArray() }
+        }
         val raw = prefs.getString(key, null) ?: return JSONArray() // missing = empty, fine
         val plain = SecureStore.decrypt(raw)
         if (plain == null) {
@@ -174,11 +212,12 @@ object Store {
         // Never overwrite data whose read failed with (possibly empty)
         // replacement content — the stored ciphertext stays intact.
         if (readFailed(key)) return
-        val stored = SecureStore.encrypt(arr.toString()) ?: return
+        val stored = encryptOrFallback(key, arr.toString()) ?: return
         prefs.edit().putString(key, stored).apply()
     }
 
     private fun getSecret(key: String): String? {
+        memGet(key)?.let { return it }
         val raw = prefs.getString(key, null) ?: return null // missing
         val v = SecureStore.decrypt(raw)
         if (v == null) markReadFailed(key) // present but undecryptable
@@ -187,12 +226,50 @@ object Store {
 
     private fun putSecret(key: String, v: String?) {
         if (v == null) {
+            memRemove(key)
             prefs.edit().remove(key).apply(); return
         }
         // Same rule as collections: never overwrite an unreadable value.
         if (readFailed(key)) return
-        val stored = SecureStore.encrypt(v) ?: return
+        val stored = encryptOrFallback(key, v) ?: return
         prefs.edit().putString(key, stored).apply()
+    }
+
+    // ---------- encrypted per-user ID sets (v1.0.18, audit item O) ----------
+    // Notification read/dismissed ids, chat read ids and the known-
+    // accounts list used to live as PLAINTEXT StringSets in prefs. They
+    // now live in the encrypted store as JSON-array secrets. The legacy
+    // plaintext copy is migrated on first read and then deleted.
+    /** Stable prefs bucket for an email: one shared "guest" bucket for
+     *  every signed-out state (the old code stringified null into the
+     *  key, which happened to be stable too, but only by accident). */
+    private fun bucketOf(email: String?): String =
+        email?.trim()?.lowercase()?.takeIf { it.isNotEmpty() } ?: "guest"
+
+    private fun getIdSet(secretKey: String, legacyKey: String): MutableSet<String> {
+        val out = mutableSetOf<String>()
+        val raw = getSecret(secretKey)
+        if (raw != null) {
+            try {
+                val arr = JSONArray(raw)
+                for (i in 0 until arr.length()) arr.optString(i)
+                    .takeIf { it.isNotEmpty() }?.let { out.add(it) }
+            } catch (e: Exception) { /* keep what parsed */ }
+            return out
+        }
+        // One-time migration from the legacy plaintext StringSet.
+        val legacy = try { prefs.getStringSet(legacyKey, null) } catch (e: Exception) { null }
+        if (legacy != null) {
+            out.addAll(legacy)
+            putIdSet(secretKey, legacyKey, out)
+        }
+        return out
+    }
+
+    private fun putIdSet(secretKey: String, legacyKey: String, set: Set<String>) {
+        putSecret(secretKey, JSONArray(set.toList()).toString())
+        // The plaintext copy goes away once the encrypted one exists.
+        if (prefs.contains(legacyKey)) prefs.edit().remove(legacyKey).apply()
     }
 
     fun all(key: String): List<JSONObject> {
@@ -395,10 +472,15 @@ object Store {
     fun findUser(email: String): JSONObject? =
         all("users").firstOrNull { it.optString("email") == email }
 
-    fun createAccount(name: String, email: String, phone: String, role: String, pwHash: String) {
+    /** Creates an account; REFUSES (returns false) when an account with
+     *  this email already exists (v1.0.18, audit item N) — a duplicate
+     *  record would shadow the real one in findUser lookups. */
+    fun createAccount(name: String, email: String, phone: String, role: String, pwHash: String): Boolean {
+        if (findUser(email) != null) return false
         add("users", JSONObject()
             .put("name", name).put("email", email).put("phone", phone)
             .put("role", role).put("pwHash", pwHash))
+        return true
     }
 
     fun setUserPassword(email: String, pwHash: String) {
@@ -448,15 +530,16 @@ object Store {
     }
 
     // ---------- previously used accounts (for the in-app Gmail picker) ----------
+    // Stored ENCRYPTED since v1.0.18 (audit item O); the legacy plaintext
+    // StringSet under the same-looking key is migrated once by getIdSet.
     fun rememberAccount(email: String) {
         if (email.isEmpty()) return
-        val set = (prefs.getStringSet("known_accounts", emptySet()) ?: emptySet()).toMutableSet()
-        set.add(email)
-        prefs.edit().putStringSet("known_accounts", set).apply()
+        val set = getIdSet("known_accounts_enc", "known_accounts")
+        if (set.add(email)) putIdSet("known_accounts_enc", "known_accounts", set)
     }
 
     fun knownAccounts(): List<String> =
-        (prefs.getStringSet("known_accounts", emptySet()) ?: emptySet()).sorted()
+        getIdSet("known_accounts_enc", "known_accounts").sorted()
 
     /** In-progress sign-up / password-reset flow (code, expiry, attempts) — encrypted. */
     var pendingJson: String?
@@ -470,6 +553,14 @@ object Store {
     var mailUser: String?
         get() = getSecret("mail_user") ?: ApiConfig.SMTP_USER
         set(v) { putSecret("mail_user", v) }
+
+    /** The sender Gmail EXACTLY as stored (no fallback constant).
+     *  Mailer.isConfigured consults this (v1.0.18, audit item B): the
+     *  [mailUser] fallback made a stored app password look "configured"
+     *  even when it belonged to a different account, so every send then
+     *  failed AUTH while the UI claimed mail was ready. */
+    val mailUserStored: String?
+        get() = getSecret("mail_user")
 
     /** Google **App Password** of [mailUser]. Lives ONLY in the encrypted
      *  store — never in code, never in plaintext preferences. */
@@ -487,6 +578,33 @@ object Store {
     var sessionRole: String?
         get() = getSecret("session_role")
         set(v) { putSecret("session_role", v) }
+
+    /**
+     * Persists the whole session in ONE editor commit (v1.0.18, audit
+     * item K): the sign-in paths used to write email, name and role in
+     * three separate apply() calls, so a process kill mid-sequence could
+     * persist a mismatched session (e.g. the new email with the previous
+     * account's role). Each value is encrypted first; the failed-read
+     * refusal still applies per key, and a keystore failure keeps the
+     * value in memory via encryptOrFallback instead of losing it.
+     */
+    fun setSession(email: String?, name: String?, role: String?) {
+        val e = prefs.edit()
+        fun putOne(key: String, v: String?) {
+            if (v == null) {
+                memRemove(key)
+                e.remove(key)
+                return
+            }
+            if (readFailed(key)) return
+            val enc = encryptOrFallback(key, v)
+            if (enc != null) e.putString(key, enc)
+        }
+        putOne("session_email", email)
+        putOne("session_name", name)
+        putOne("session_role", role)
+        e.commit()
+    }
     var lang: String
         get() = prefs.getString("lang", "ar") ?: "ar"
         set(v) { prefs.edit().putString("lang", v).apply() }
@@ -569,7 +687,13 @@ object Store {
         set(v) { prefs.edit().putString("user_city", v).apply() }
 
     fun signOut() {
-        prefs.edit().remove("session_email").remove("session_name").remove("session_role").apply()
+        // Also drop any in-progress OTP / recovery flow (v1.0.18, audit
+        // item K): a pending code must never survive a sign-out and be
+        // completable by whoever picks the phone up next.
+        for (k in listOf("session_email", "session_name", "session_role",
+            "pending_flow", "admin_recovery")) memRemove(k)
+        prefs.edit().remove("session_email").remove("session_name").remove("session_role")
+            .remove("pending_flow").remove("admin_recovery").apply()
     }
 
     fun registerUser(name: String, email: String, role: String) {
@@ -596,34 +720,43 @@ object Store {
         // THIS user; broadcast/admin records are shared, so deletion is a
         // per-user dismissal set (ids only — same pattern as read state),
         // never a hard delete that would hide them from everyone else.
-        val dismissed = prefs.getStringSet("dismissed_$email", emptySet()) ?: emptySet()
+        // The sets live in the ENCRYPTED store since v1.0.18 (item O),
+        // keyed by a stable per-account bucket ("guest" when signed out).
+        val bucket = bucketOf(email)
+        val dismissed = getIdSet("dismissed_ids_$bucket", "dismissed_$email")
         return all("notifications").filter {
             if (it.optString("id") in dismissed) return@filter false
             val tg = it.optString("target")
             // "ADMIN"-targeted notifications are visible only to admin
-            // sessions (primary or co-admin — checked against the live
-            // admins list, so removal takes effect immediately).
-            tg == "ALL" || tg == email || (tg == "ADMIN" && isAdminEmail(sessionEmail))
+            // sessions (primary or co-admin). The check targets the
+            // [email] PARAMETER (v1.0.18, audit item C) — it used to read
+            // the global session, so asking for another identity's list
+            // leaked/missed the ADMIN bucket depending on who was signed
+            // in. Live admins list: removal takes effect immediately.
+            tg == "ALL" || tg == email || (tg == "ADMIN" && isAdminEmail(email))
         }.sortedByDescending { it.optLong("ts") }
     }
 
     /** Deletes notifications FOR THIS USER ONLY (see notificationsFor). */
     fun dismissNotifications(email: String?, ids: Collection<String>) {
         if (ids.isEmpty()) return
-        val set = (prefs.getStringSet("dismissed_$email", emptySet()) ?: emptySet()).toMutableSet()
+        val bucket = bucketOf(email)
+        val set = getIdSet("dismissed_ids_$bucket", "dismissed_$email")
         set.addAll(ids)
-        prefs.edit().putStringSet("dismissed_$email", set).apply()
+        putIdSet("dismissed_ids_$bucket", "dismissed_$email", set)
     }
 
     fun unreadCount(email: String?): Int {
-        val read = prefs.getStringSet("read_$email", emptySet()) ?: emptySet()
+        val bucket = bucketOf(email)
+        val read = getIdSet("read_ids_$bucket", "read_$email")
         return notificationsFor(email).count { it.optString("id") !in read }
     }
 
     fun markAllRead(email: String?) {
-        val read = (prefs.getStringSet("read_$email", emptySet()) ?: emptySet()).toMutableSet()
+        val bucket = bucketOf(email)
+        val read = getIdSet("read_ids_$bucket", "read_$email")
         notificationsFor(email).forEach { read.add(it.optString("id")) }
-        prefs.edit().putStringSet("read_$email", read).apply()
+        putIdSet("read_ids_$bucket", "read_$email", read)
     }
 
     // ---------- payment methods ----------
@@ -645,9 +778,26 @@ object Store {
      * contact channel at all. Read state is a per-user set of message
      * ids (same pattern as notification read state — ids only).
      */
-    fun messagesFor(orderId: String): List<JSONObject> =
-        all("messages").filter { it.optString("orderId") == orderId }
+    /**
+     * The thread's messages — with the privacy rule enforced HERE, in
+     * the store itself (v1.0.18, audit item E, defense-in-depth): the
+     * order must exist and be RELEASED, and the current session must be
+     * the order's own buyer or seller. Any other caller (wrong account,
+     * signed out, pre-release, deleted order) gets an EMPTY list, so no
+     * present or future UI path can surface a thread it should not.
+     * (removeMessagesFor below is the admin's permanent-delete path and
+     * is deliberately NOT routed through this check.)
+     */
+    fun messagesFor(orderId: String): List<JSONObject> {
+        val o = find("orders", orderId) ?: return emptyList()
+        if (o.optString("status") != "RELEASED") return emptyList()
+        val me = sessionEmail ?: return emptyList()
+        if (me != o.optString("buyerEmail") && me != o.optString("sellerEmail")) {
+            return emptyList()
+        }
+        return all("messages").filter { it.optString("orderId") == orderId }
             .sortedBy { it.optLong("ts") }
+    }
 
     /** Permanently deletes an order's whole chat thread (v1.0.17,
      *  audit fix #12): part of the admin's permanent order delete, so
@@ -663,10 +813,11 @@ object Store {
     }
 
     /** Messages in [orderId]'s thread from the OTHER party that [email]
-     *  has not opened the thread since. */
+     *  has not opened the thread since. Goes through [messagesFor], so
+     *  the RELEASED + party-only rule applies here too (item E). */
     fun chatUnreadCount(email: String?, orderId: String): Int {
         if (email == null) return 0
-        val read = prefs.getStringSet("chat_read_$email", emptySet()) ?: emptySet()
+        val read = getIdSet("chat_read_ids_${bucketOf(email)}", "chat_read_$email")
         return messagesFor(orderId).count {
             it.optString("senderEmail") != email && it.optString("id") !in read
         }
@@ -674,9 +825,9 @@ object Store {
 
     fun markChatRead(email: String?, orderId: String) {
         if (email == null) return
-        val read = (prefs.getStringSet("chat_read_$email", emptySet()) ?: emptySet()).toMutableSet()
+        val read = getIdSet("chat_read_ids_${bucketOf(email)}", "chat_read_$email")
         messagesFor(orderId).forEach { read.add(it.optString("id")) }
-        prefs.edit().putStringSet("chat_read_$email", read).apply()
+        putIdSet("chat_read_ids_${bucketOf(email)}", "chat_read_$email", read)
     }
 
     // ---------- seed data (user's own pallet photos, real France price ranges) ----------
@@ -734,9 +885,19 @@ object SyncManager {
         Lang.code = Store.lang
         val wm = ctx.getSharedPreferences("palletpro_sync", android.content.Context.MODE_PRIVATE)
         val me = Store.sessionEmail
-        val firstRun = !wm.contains("last_listing_ts")
+        // Watermarks are PER ACCOUNT (v1.0.18, audit item F): the old
+        // global keys meant signing in as a different account inherited
+        // the previous account's "already seen" marks — new listings,
+        // releases and offers for the new account were silently
+        // swallowed (or the reverse: re-notified). Signed-out runs use
+        // the "guest" bucket.
+        val acct = me ?: "guest"
+        val kListing = "last_listing_ts_$acct"
+        val kOrder = "last_order_ts_$acct"
+        val kOffer = "last_offer_ts_$acct"
+        val firstRun = !wm.contains(kListing)
 
-        var lastListing = wm.getLong("last_listing_ts", 0L)
+        var lastListing = wm.getLong(kListing, 0L)
         var newestListing = lastListing
         for (l in Store.all("listings")) {
             val ts = l.optLong("ts")
@@ -746,10 +907,10 @@ object SyncManager {
             }
         }
 
-        var newestOrder = wm.getLong("last_order_ts", 0L)
-        var newestOffer = wm.getLong("last_offer_ts", 0L)
+        var newestOrder = wm.getLong(kOrder, 0L)
+        var newestOffer = wm.getLong(kOffer, 0L)
         if (me != null) {
-            val lastOrder = wm.getLong("last_order_ts", 0L)
+            val lastOrder = wm.getLong(kOrder, 0L)
             for (o in Store.all("orders")) {
                 if (o.optString("sellerEmail") == me && o.optString("status") == "RELEASED") {
                     // Release detection keys off the RELEASE time
@@ -768,7 +929,7 @@ object SyncManager {
                     }
                 }
             }
-            val lastOffer = wm.getLong("last_offer_ts", 0L)
+            val lastOffer = wm.getLong(kOffer, 0L)
             val myReqIds = Store.all("requests")
                 .filter { it.optString("ownerEmail") == me }
                 .map { it.optString("id") }.toSet()
@@ -783,9 +944,9 @@ object SyncManager {
             }
         }
         wm.edit()
-            .putLong("last_listing_ts", newestListing)
-            .putLong("last_order_ts", newestOrder)
-            .putLong("last_offer_ts", newestOffer)
+            .putLong(kListing, newestListing)
+            .putLong(kOrder, newestOrder)
+            .putLong(kOffer, newestOffer)
             .apply()
 
         // App-update check (v1.0.9): this same periodic job also looks for
