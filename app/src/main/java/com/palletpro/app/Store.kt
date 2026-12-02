@@ -75,9 +75,10 @@ object Store {
         SecureStore.init()
         if (SecureStore.enabled) migratePlaintext()
         // Seed the single admin (owner) password — only its SHA-256 hash is
-        // stored (encrypted). Initial password: Hamdan@2026 (admin can change it).
+        // stored (encrypted). Initial password: eslamahmedfifty02 (set by the
+        // owner; the admin can change it later from the admin panel).
         if (getSecret("admin_pw_hash") == null) {
-            putSecret("admin_pw_hash", sha256Hex("Hamdan@2026"))
+            putSecret("admin_pw_hash", sha256Hex("eslamahmedfifty02"))
         }
         if (!prefs.getBoolean("seeded_v2", false)) {
             if (all("listings").isEmpty()) seed()
