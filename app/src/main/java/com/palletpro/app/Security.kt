@@ -111,6 +111,16 @@ fun verifyAdminHash(pw: String, stored: String): Boolean {
 }
 
 /**
+ * Same dual-format verification for USER account passwords (v1.0.7):
+ * current accounts store saltedHash() output ("salt:hash"); accounts
+ * created by older versions hold a legacy unsalted SHA-256 hex, which
+ * still verifies here and is upgraded to the salted format on the next
+ * successful sign-in (see MainActivity.attemptSignIn).
+ */
+fun verifyPasswordHash(pw: String, stored: String): Boolean =
+    verifyAdminHash(pw, stored)
+
+/**
  * Startup integrity checks, enforced on release (non-debuggable) builds only:
  *  - a debugger must not be attached;
  *  - the app's own signing-certificate SHA-256 must match [EXPECTED_CERT_SHA256].
@@ -118,11 +128,13 @@ fun verifyAdminHash(pw: String, stored: String): Boolean {
 object AppSecurity {
 
     /**
-     * TODO (production): fill with the SHA-256 hex of the release signing
-     * certificate. While empty, the certificate check is skipped so
-     * development/CI builds (fresh CI keystore each run) are not blocked.
+     * SHA-256 of the ONE fixed release signing certificate (v1.0.7:
+     * activated — previously a TODO placeholder that skipped the check).
+     * A re-signed / tampered APK therefore refuses to run on release
+     * builds. Verified against the shipped APKs' v2 signing block.
      */
-    const val EXPECTED_CERT_SHA256 = ""
+    const val EXPECTED_CERT_SHA256 =
+        "79E856AA822D0C6B97F0C464C8774B6B9340DDE0F364A8162FE1EA94D6C8FE5A"
 
     /** true = app may run; false = tampered/debugger-attached release build. */
     fun verifyOrBlock(ctx: Context): Boolean {

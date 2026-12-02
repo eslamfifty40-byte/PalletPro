@@ -1473,7 +1473,7 @@ class MainActivity : AppCompatActivity() {
                 .put("kind", "signup").put("name", name).put("email", email)
                 .put("phone", phoneIn.text.toString().trim())
                 .put("role", if (roleGroup.checkedRadioButtonId == rbT.id) "trader" else "buyer")
-                .put("pwHash", sha256Hex(pw)).put("code", code)
+                .put("pwHash", saltedHash(pw)).put("code", code)
                 .put("expiresAt", System.currentTimeMillis() + 10 * 60 * 1000L)
                 .put("attempts", 0).toString()
             sendCodeOrReport(email, code)
@@ -1565,12 +1565,14 @@ class MainActivity : AppCompatActivity() {
                 toast(Lang.t("code_wrong")); return@setOnClickListener
             }
             val email = p.optString("email")
-            Store.setUserPassword(email, sha256Hex(np))
+            Store.setUserPassword(email, saltedHash(np))
             val user = Store.findUser(email)
             Store.sessionEmail = email
             Store.sessionName = user?.optString("name") ?: ""
             val r = user?.optString("role") ?: ""
             Store.sessionRole = if (r == "trader" || r == "buyer") r else null
+            // SECOND ADMIN: a listed email lands in an admin session.
+            if (Store.isAdminEmail(email)) Store.sessionRole = "admin"
             Store.rememberAccount(email)
             Store.pendingJson = null
             toast(Lang.t("pw_updated"))
@@ -1619,14 +1621,26 @@ class MainActivity : AppCompatActivity() {
             toast(Lang.t("account_not_found")); return
         }
         val stored = user.optString("pwHash")
-        if (stored.isNotEmpty() && stored != sha256Hex(pw)) {
+        if (stored.isNotEmpty() && !verifyPasswordHash(pw, stored)) {
             toast(Lang.t("invalid_password")); return
         }
         // Legacy account without a password yet: claim it with this one.
-        if (stored.isEmpty()) Store.setUserPassword(email, sha256Hex(pw))
+        // (v1.0.7: user passwords are stored SALTED — a legacy unsalted
+        // SHA-256 hash is upgraded to the salted format on this sign-in.)
+        if (stored.isEmpty() || !stored.contains(":")) {
+            Store.setUserPassword(email, saltedHash(pw))
+        }
         Store.sessionEmail = email
         Store.sessionName = user.optString("name")
         Store.rememberAccount(email)
+        // SECOND ADMIN: an email on the admins list gets a full admin
+        // session however it signed in (here: email + own password).
+        if (Store.isAdminEmail(email)) {
+            Store.sessionRole = "admin"
+            toast(Lang.t("welcome"))
+            showTab("account")
+            return
+        }
         val role = user.optString("role")
         if (role != "trader" && role != "buyer") {
             // No role set yet: ask once on the post-login role screen.
@@ -1852,7 +1866,13 @@ class MainActivity : AppCompatActivity() {
                 Store.sessionEmail = email
                 Store.sessionName = user.optString("name")
                 val r = user.optString("role")
-                if (r == "trader" || r == "buyer") {
+                if (Store.isAdminEmail(email)) {
+                    // SECOND ADMIN: listed emails get a full admin session
+                    // (here: via the Gmail verification-code flow).
+                    Store.sessionRole = "admin"
+                    toast(Lang.t("welcome"))
+                    showTab("account")
+                } else if (r == "trader" || r == "buyer") {
                     Store.sessionRole = r
                     toast(Lang.t("welcome"))
                     showTab("account")
@@ -1899,6 +1919,8 @@ class MainActivity : AppCompatActivity() {
             Store.sessionEmail = email
             Store.sessionName = name
             Store.sessionRole = role
+            // SECOND ADMIN: a freshly registered listed email is admin too.
+            if (Store.isAdminEmail(email)) Store.sessionRole = "admin"
             Store.rememberAccount(email)
             toast(Lang.t("welcome"))
             showTab("account")
@@ -1993,6 +2015,14 @@ class MainActivity : AppCompatActivity() {
             return scrollOf(col)
         }
 
+        // A co-admin REMOVED from the admins list loses admin immediately:
+        // demote a stale persisted "admin" session role back to the
+        // account's own role so no admin labeling survives anywhere.
+        if (Store.sessionRole == "admin" && !isAdminSession()) {
+            Store.sessionRole = Store.findUser(me)?.optString("role")
+                ?.takeIf { it == "trader" || it == "buyer" }
+        }
+
         val profile = card()
         profile.addView(tv(Store.sessionName ?: "", 18f, true))
         profile.addView(tv(Lang.t("signed_as") + " " + me, 13f))
@@ -2030,11 +2060,11 @@ class MainActivity : AppCompatActivity() {
             val b = goldBtn(Lang.t("change_pw_user"))
             b.setOnClickListener {
                 val stored = Store.findUser(me)?.optString("pwHash") ?: ""
-                if (stored.isNotEmpty() && stored != sha256Hex(oldIn.text.toString())) {
+                if (stored.isNotEmpty() && !verifyPasswordHash(oldIn.text.toString(), stored)) {
                     toast(Lang.t("invalid_password")); return@setOnClickListener
                 }
                 if (newIn.text.toString().length < 6) return@setOnClickListener
-                Store.setUserPassword(me, sha256Hex(newIn.text.toString()))
+                Store.setUserPassword(me, saltedHash(newIn.text.toString()))
                 toast(Lang.t("pw_updated"))
                 showTab("account")
             }
@@ -2206,16 +2236,26 @@ class MainActivity : AppCompatActivity() {
 
     /**
      * Single source of truth for ADMIN-ONLY UI and actions (v1.0.7
-     * security fix): an admin session exists ONLY after the verified
-     * admin sign-in paths (top form / Gmail unlock view), which set
-     * sessionRole = "admin" together with the owner Gmail. Buyer and
-     * trader sessions can never satisfy this check. Every admin-only
-     * element is rendered only when this is true, admin views hard-return
-     * empty otherwise, and admin mutation handlers re-check it before
-     * acting (defense in depth).
+     * security fix + second-admin feature): a session is an admin session
+     * when the signed-in email is in the ADMINS LIST (Store.adminEmails —
+     * the primary owner Gmail plus any co-admins he added). This is
+     * consulted LIVE at render/action time, so adding or removing a
+     * co-admin takes effect immediately, and buyer/trader emails can
+     * never satisfy it. Sign-in paths also promote listed emails to
+     * sessionRole = "admin" (see attemptSignIn / gmailVerifyView).
      */
     private fun isAdminSession(): Boolean =
-        Store.sessionRole == "admin" &&
+        Store.sessionEmail != null && Store.isAdminEmail(Store.sessionEmail)
+
+    /**
+     * PRIMARY-admin-only: managing the admins list itself, changing THE
+     * admin password, and the sending-mailbox setup are reserved to the
+     * owner account (palletpro.france@gmail.com). Co-admins get the rest
+     * of the panel (profits, deals, payment methods, content) but never
+     * these three sections.
+     */
+    private fun isPrimaryAdminSession(): Boolean =
+        isAdminSession() &&
             Store.sessionEmail == ApiConfig.OWNER_NOTIFICATION_EMAIL
 
     private fun adminPanel(): View {
@@ -2250,6 +2290,8 @@ class MainActivity : AppCompatActivity() {
         // current password + new password (both with eye toggles) and a gold
         // save button. The stored value stays a salted hash in the encrypted
         // store (Store.adminPwHash). ---
+        // OWNER-ONLY section: co-admins never see the admin-password change.
+        if (isPrimaryAdminSession()) {
         val pwTop = card()
         pwTop.addView(tv(Lang.t("change_pw"), 18f, true, Color.parseColor("#8A6800")))
         val curPwIn = input(Lang.t("field_old_pw")).apply {
@@ -2264,7 +2306,7 @@ class MainActivity : AppCompatActivity() {
         pwTop.addView(passwordRow(newPwInTop))
         val savePwBtn = goldBtn(Lang.t("btn_save_new_pw"))
         savePwBtn.setOnClickListener {
-            if (!isAdminSession()) return@setOnClickListener
+            if (!isPrimaryAdminSession()) return@setOnClickListener
             if (!Store.checkAdminPassword(curPwIn.text.toString())) {
                 toast(Lang.t("invalid_admin_pw")); return@setOnClickListener
             }
@@ -2276,11 +2318,14 @@ class MainActivity : AppCompatActivity() {
         }
         pwTop.addView(savePwBtn)
         col.addView(pwTop)
+        }
 
         // --- SENDING-MAILBOX SETUP (v1.0.6): the Gmail + App Password that
         // send ALL verification codes and owner notifications by REAL email.
         // Stored ONLY in the encrypted store (Store.mailUser /
         // Store.mailAppPassword) — never in code or plaintext. ---
+        // OWNER-ONLY section: co-admins never see the mail setup.
+        if (isPrimaryAdminSession()) {
         val mailCard = card()
         mailCard.addView(tv(Lang.t("mail_settings"), 18f, true, Color.parseColor("#8A6800")))
         mailCard.addView(tv(
@@ -2301,7 +2346,7 @@ class MainActivity : AppCompatActivity() {
         mailCard.addView(passwordRow(mailPwIn))
         val saveMail = goldBtn(Lang.t("btn_save_mail"))
         saveMail.setOnClickListener {
-            if (!isAdminSession()) return@setOnClickListener
+            if (!isPrimaryAdminSession()) return@setOnClickListener
             val u = mailUserIn.text.toString().trim().lowercase()
             if (u.contains("@")) Store.mailUser = u
             val p = mailPwIn.text.toString().trim()
@@ -2312,7 +2357,7 @@ class MainActivity : AppCompatActivity() {
         mailCard.addView(saveMail)
         val testMail = darkBtn(Lang.t("btn_test_mail"))
         testMail.setOnClickListener {
-            if (!isAdminSession()) return@setOnClickListener
+            if (!isPrimaryAdminSession()) return@setOnClickListener
             // Save first (same rules as the save button) so the test uses
             // exactly what the admin just typed.
             val u = mailUserIn.text.toString().trim().lowercase()
@@ -2333,6 +2378,58 @@ class MainActivity : AppCompatActivity() {
         }
         mailCard.addView(testMail)
         col.addView(mailCard)
+        }
+
+        // --- ADMINS (OWNER-ONLY): the primary admin manages who else
+        // gets a full admin session. The list lives in the encrypted
+        // store (Store.adminEmails), seeded with the primary, and the
+        // primary can never be removed. Co-admins never see this section
+        // (nor the admin-password change above, nor the mail setup). ---
+        if (isPrimaryAdminSession()) {
+            val adminsCard = card()
+            adminsCard.addView(tv(Lang.t("admins_title"), 18f, true, Color.parseColor("#8A6800")))
+            for (a in Store.adminEmails) {
+                val row = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                }
+                row.addView(tv(a, 13f, true).apply {
+                    layoutParams = LinearLayout.LayoutParams(
+                        0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                })
+                if (a == ApiConfig.OWNER_NOTIFICATION_EMAIL) {
+                    row.addView(tv(Lang.t("admin_primary_tag"), 11f, true,
+                        Color.parseColor("#8A6800")))
+                } else {
+                    val rm = darkBtn("✕")
+                    rm.setOnClickListener {
+                        if (!isPrimaryAdminSession()) return@setOnClickListener
+                        Store.removeAdminEmail(a)
+                        toast(Lang.t("admin_removed"))
+                        showTab("account")
+                    }
+                    row.addView(rm)
+                }
+                adminsCard.addView(row)
+            }
+            val newAdminIn = input(Lang.t("field_gmail")); adminsCard.addView(newAdminIn)
+            val addAdminBtn = goldBtn(Lang.t("btn_add_admin"))
+            addAdminBtn.setOnClickListener {
+                if (!isPrimaryAdminSession()) return@setOnClickListener
+                val e = newAdminIn.text.toString().trim().lowercase()
+                if (!e.contains("@") || !e.contains(".")) {
+                    toast(Lang.t("invalid_gmail")); return@setOnClickListener
+                }
+                if (Store.isAdminEmail(e)) {
+                    toast(Lang.t("admin_exists")); return@setOnClickListener
+                }
+                Store.addAdminEmail(e)
+                toast(Lang.t("admin_added"))
+                showTab("account")
+            }
+            adminsCard.addView(addAdminBtn)
+            col.addView(adminsCard)
+        }
 
         // --- payment methods CRUD (stored encrypted; buyer sees active ones) ---
         val pm = card()

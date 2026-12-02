@@ -90,9 +90,15 @@ object Store {
         initialized = true
     }
 
+    /** Preference keys holding SECRETS (hashes, mail credentials, session,
+     *  pending codes, admins list) — encrypted exactly like collections. */
+    private val secretKeys = listOf(
+        "admin_pw_hash", "mail_user", "mail_app_password", "pending_flow",
+        "session_email", "session_name", "session_role", "admin_emails")
+
     private fun migratePlaintext() {
         val e = prefs.edit()
-        for (k in collections) {
+        for (k in collections + secretKeys) {
             val v = prefs.getString(k, null) ?: continue
             if (SecureStore.decrypt(v) == null) {
                 SecureStore.encrypt(v)?.let { e.putString(k, it) }
@@ -101,29 +107,31 @@ object Store {
         e.apply()
     }
 
-    // ---------- generic JSON collection helpers (encrypted at rest) ----------
+    // ---------- generic JSON collection helpers (ENCRYPTED at rest) ----------
+    // SECURITY (v1.0.7 audit): there is NO plaintext fallback anywhere.
+    // Values are only ever written as AES-GCM ciphertext; if encryption
+    // were unavailable the write is dropped rather than persisted in
+    // plaintext, and reads of undecryptable values yield empty/null.
     private fun getArr(key: String): JSONArray = try {
         val raw = prefs.getString(key, null) ?: return JSONArray()
-        val json = if (SecureStore.enabled) (SecureStore.decrypt(raw) ?: "[]") else raw
-        JSONArray(json)
+        JSONArray(SecureStore.decrypt(raw) ?: "[]")
     } catch (e: Exception) { JSONArray() }
 
     private fun putArr(key: String, arr: JSONArray) {
-        val s = arr.toString()
-        val stored = if (SecureStore.enabled) (SecureStore.encrypt(s) ?: s) else s
+        val stored = SecureStore.encrypt(arr.toString()) ?: return
         prefs.edit().putString(key, stored).apply()
     }
 
     private fun getSecret(key: String): String? {
         val raw = prefs.getString(key, null) ?: return null
-        return if (SecureStore.enabled) (SecureStore.decrypt(raw) ?: raw) else raw
+        return SecureStore.decrypt(raw)
     }
 
     private fun putSecret(key: String, v: String?) {
         if (v == null) {
             prefs.edit().remove(key).apply(); return
         }
-        val stored = if (SecureStore.enabled) (SecureStore.encrypt(v) ?: v) else v
+        val stored = SecureStore.encrypt(v) ?: return
         prefs.edit().putString(key, stored).apply()
     }
 
@@ -192,6 +200,58 @@ object Store {
             return true
         }
         return false
+    }
+
+    // ---------- admins list (owner-managed, encrypted) ----------
+    /**
+     * Emails with a FULL admin session (v1.0.7 second-admin feature).
+     * Stored as a JSON array in the encrypted store; the PRIMARY admin
+     * (ApiConfig.OWNER_NOTIFICATION_EMAIL) is always a member and can
+     * never be removed. Only the primary manages this list, changes THE
+     * admin password, and configures the sending mailbox.
+     */
+    var adminEmails: List<String>
+        get() {
+            val out = mutableListOf<String>()
+            val raw = getSecret("admin_emails")
+            if (raw != null) try {
+                val arr = JSONArray(raw)
+                for (i in 0 until arr.length()) {
+                    val e = arr.optString(i).trim().lowercase()
+                    if (e.contains("@") && e !in out) out.add(e)
+                }
+            } catch (e: Exception) { /* fall through with what we have */ }
+            if (ApiConfig.OWNER_NOTIFICATION_EMAIL !in out) {
+                out.add(0, ApiConfig.OWNER_NOTIFICATION_EMAIL)
+            }
+            return out
+        }
+        set(v) {
+            val clean = (listOf(ApiConfig.OWNER_NOTIFICATION_EMAIL) +
+                v.map { it.trim().lowercase() })
+                .filter { it.contains("@") }.distinct()
+            putSecret("admin_emails", JSONArray(clean).toString())
+        }
+
+    /** True when [email] belongs to the primary admin or a co-admin. */
+    fun isAdminEmail(email: String?): Boolean =
+        !email.isNullOrEmpty() && adminEmails.contains(email.trim().lowercase())
+
+    /** Adds a co-admin; false when invalid or already an admin. */
+    fun addAdminEmail(email: String): Boolean {
+        val e = email.trim().lowercase()
+        if (!e.contains("@") || !e.contains(".")) return false
+        if (isAdminEmail(e)) return false
+        adminEmails = adminEmails + e
+        return true
+    }
+
+    /** Removes a co-admin. The PRIMARY admin can never be removed.
+     *  Takes effect immediately: admin checks consult this list live. */
+    fun removeAdminEmail(email: String) {
+        val e = email.trim().lowercase()
+        if (e == ApiConfig.OWNER_NOTIFICATION_EMAIL) return
+        adminEmails = adminEmails - e
     }
 
     // ---------- user accounts (password + OTP) ----------
@@ -305,8 +365,10 @@ object Store {
     fun notificationsFor(email: String?): List<JSONObject> =
         all("notifications").filter {
             val tg = it.optString("target")
-            // "ADMIN"-targeted notifications are visible only to admin sessions.
-            tg == "ALL" || tg == email || (tg == "ADMIN" && sessionRole == "admin")
+            // "ADMIN"-targeted notifications are visible only to admin
+            // sessions (primary or co-admin — checked against the live
+            // admins list, so removal takes effect immediately).
+            tg == "ALL" || tg == email || (tg == "ADMIN" && isAdminEmail(sessionEmail))
         }.sortedByDescending { it.optLong("ts") }
 
     fun unreadCount(email: String?): Int {
