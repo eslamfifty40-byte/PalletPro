@@ -4,7 +4,9 @@ import android.Manifest
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.app.PendingIntent
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 
@@ -38,5 +40,43 @@ object Notify {
             .build()
         ctx.getSystemService(NotificationManager::class.java)
             ?.notify((System.currentTimeMillis() % 100000).toInt(), n)
+    }
+
+    /** Fixed id for the update notification: re-posts replace, never stack. */
+    private const val UPDATE_NOTIF_ID = 9001
+
+    /**
+     * «تحديث جديد متاح» system notification (v1.0.9). Tapping it opens the
+     * app; MainActivity then shows the update dialog straight away from
+     * the remembered [Store.pendingUpdateVersion]. Posted once per
+     * version by [UpdateChecker.runBackgroundCheck].
+     */
+    fun postUpdate(ctx: Context, version: String) {
+        ensureChannel(ctx)
+        if (Build.VERSION.SDK_INT >= 33 &&
+            ctx.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) return
+        val intent = Intent(ctx, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            putExtra(UpdateChecker.EXTRA_OPEN_UPDATE, version)
+        }
+        val pi = PendingIntent.getActivity(
+            ctx, UPDATE_NOTIF_ID, intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val builder = if (Build.VERSION.SDK_INT >= 26) {
+            Notification.Builder(ctx, CHANNEL)
+        } else {
+            @Suppress("DEPRECATION") Notification.Builder(ctx)
+        }
+        val n = builder
+            .setSmallIcon(R.mipmap.ic_launcher)
+            .setContentTitle(Lang.t("update_title"))
+            .setContentText(String.format(Lang.t("n_update_available"), "v$version"))
+            .setContentIntent(pi)
+            .setAutoCancel(true)
+            .build()
+        ctx.getSystemService(NotificationManager::class.java)
+            ?.notify(UPDATE_NOTIF_ID, n)
     }
 }

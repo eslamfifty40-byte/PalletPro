@@ -390,6 +390,36 @@ object Store {
         get() = prefs.getString("lang", "ar") ?: "ar"
         set(v) { prefs.edit().putString("lang", v).apply() }
 
+    // ---------- automatic app updates (v1.0.9) ----------
+    // Plain (non-secret) prefs: a version string and timestamps only.
+    /** Newest release version a check (foreground or background) found to
+     *  be newer than the installed one; the update dialog is driven from
+     *  this, so an update found while the app was closed is offered on
+     *  the next foreground instead of being lost. */
+    var pendingUpdateVersion: String?
+        get() = prefs.getString("pending_update_version", null)
+        set(v) {
+            val e = prefs.edit()
+            if (v == null) e.remove("pending_update_version") else e.putString("pending_update_version", v)
+            e.apply()
+        }
+
+    /** Version the background job already posted a system notification
+     *  for — prevents re-notifying the same version every 15 minutes. */
+    var updateNotifiedVersion: String?
+        get() = prefs.getString("update_notified_version", null)
+        set(v) {
+            val e = prefs.edit()
+            if (v == null) e.remove("update_notified_version") else e.putString("update_notified_version", v)
+            e.apply()
+        }
+
+    /** When the last update check ran (any trigger) — drives the
+     *  30-minute throttle for resume checks. */
+    var lastUpdateCheckTs: Long
+        get() = prefs.getLong("last_update_check_ts", 0L)
+        set(v) { prefs.edit().putLong("last_update_check_ts", v).apply() }
+
     /** First-launch runtime-permission flow has been shown. */
     var permsAsked: Boolean
         get() = prefs.getBoolean("perms_asked", false)
@@ -627,5 +657,14 @@ object SyncManager {
             .putLong("last_order_ts", newestOrder)
             .putLong("last_offer_ts", newestOffer)
             .apply()
+
+        // App-update check (v1.0.9): this same periodic job also looks for
+        // a newer PALLET PRO release while the app is closed. A found
+        // update is remembered in Store (so the next foreground shows the
+        // dialog) and announced once per version with a system
+        // notification that opens the app into that dialog.
+        try { UpdateChecker.runBackgroundCheck(ctx) } catch (e: Exception) {
+            // Best-effort: the next job run / resume / manual check retries.
+        }
     }
 }

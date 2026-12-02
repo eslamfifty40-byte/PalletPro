@@ -319,8 +319,24 @@ class MainActivity : AppCompatActivity() {
         showTab("home")
         // First-launch permission flow (with in-app explanation).
         startPermissionFlow()
-        // Quiet in-app update check against GitHub Releases (background thread).
-        checkForUpdate()
+        // Automatic updates (v1.0.9): if a background check already found
+        // an update, its dialog is shown immediately; then a fresh check
+        // runs at cold start. Further checks happen on resume (throttled)
+        // and in the periodic background job — see UpdateChecker.
+        maybeShowPendingUpdate()
+        runAutoUpdateCheck()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        // An update found while the app was in the background (or closed)
+        // is offered as soon as the app returns to the foreground...
+        maybeShowPendingUpdate()
+        // ...and a fresh check runs at most once every 30 minutes, so
+        // updates are picked up WITHOUT restarting the app.
+        if (System.currentTimeMillis() - Store.lastUpdateCheckTs >= 30 * 60 * 1000L) {
+            runAutoUpdateCheck()
+        }
     }
 
     // ---------------- UI helpers ----------------
@@ -2178,6 +2194,12 @@ class MainActivity : AppCompatActivity() {
             c.addView(forgot)
             col.addView(c)
             col.addView(signupCard())
+            // Manual update check is reachable signed-out too (v1.0.9).
+            val updCard = card()
+            val updBtn2 = darkBtn(Lang.t("update_check_btn"))
+            updBtn2.setOnClickListener { manualUpdateCheck(updBtn2) }
+            updCard.addView(updBtn2)
+            col.addView(updCard)
             return scrollOf(col)
         }
 
@@ -2208,6 +2230,11 @@ class MainActivity : AppCompatActivity() {
         val out = darkBtn(Lang.t("btn_signout"))
         out.setOnClickListener { Store.signOut(); showTab("account") }
         profile.addView(out)
+        // Manual update check (v1.0.9): always reports visibly — dialog,
+        // «أنت على أحدث نسخة» or a failure toast. No silent path.
+        val updBtn = darkBtn(Lang.t("update_check_btn"))
+        updBtn.setOnClickListener { manualUpdateCheck(updBtn) }
+        profile.addView(updBtn)
         col.addView(profile)
 
         // Change password (buyer/trader accounts; admin has his own in the panel).
@@ -3302,42 +3329,78 @@ class MainActivity : AppCompatActivity() {
     }
 
     // ---------------- in-app update (GitHub Releases) ----------------
-    private fun currentVersionName(): String = try {
-        @Suppress("DEPRECATION")
-        packageManager.getPackageInfo(packageName, 0).versionName ?: "0"
-    } catch (e: Exception) { "0" }
+    private fun currentVersionName(): String = UpdateChecker.installedVersion(this)
 
-    private fun isNewerVersion(remote: String, local: String): Boolean {
-        fun parts(v: String) = v.split(".").map { it.toIntOrNull() ?: 0 }
-        val r = parts(remote); val l = parts(local)
-        for (i in 0 until maxOf(r.size, l.size)) {
-            val rv = r.getOrElse(i) { 0 }; val lv = l.getOrElse(i) { 0 }
-            if (rv != lv) return rv > lv
+    /** Version whose update dialog was already shown in THIS process —
+     *  stops the dialog re-appearing on every resume after «لاحقًا»; a
+     *  newer version (or a manual check) prompts again. */
+    private var updatePromptedVersion: String? = null
+    private var updateCheckInFlight = false
+
+    /**
+     * Shows the update dialog when the store remembers a pending update
+     * newer than the installed version — no matter which trigger found
+     * it (cold start, resume, background job, notification tap). This is
+     * what makes a background-found update impossible to lose.
+     */
+    private fun maybeShowPendingUpdate(force: Boolean = false) {
+        val pending = Store.pendingUpdateVersion ?: return
+        if (!UpdateChecker.isNewer(pending, currentVersionName())) {
+            Store.pendingUpdateVersion = null
+            return
         }
-        return false
+        if (!force && updatePromptedVersion == pending) return
+        updatePromptedVersion = pending
+        showUpdateDialog(pending, UpdateChecker.APK_URL)
     }
 
-    /** Quiet launch check: latest GitHub Release tag vs the installed
-     *  versionName. Background thread, failures are silent (no lag/nagging). */
-    private fun checkForUpdate() {
+    /**
+     * Automatic check (cold start + throttled resumes). Quiet on failure
+     * BY DESIGN — but unlike the pre-v1.0.9 single-shot check it can no
+     * longer strand the user: the resume throttle, the 15-minute
+     * background job and the manual Account-tab button all retry.
+     */
+    private fun runAutoUpdateCheck() {
+        if (updateCheckInFlight) return
+        updateCheckInFlight = true
+        Store.lastUpdateCheckTs = System.currentTimeMillis()
         Thread {
             try {
-                val conn = URL("https://api.github.com/repos/eslamfifty40-byte/PalletPro/releases/latest")
-                    .openConnection() as HttpURLConnection
-                conn.connectTimeout = 8000; conn.readTimeout = 8000
-                conn.setRequestProperty("Accept", "application/vnd.github+json")
-                conn.setRequestProperty("User-Agent", "PALLET PRO Android")
-                if (conn.responseCode != 200) return@Thread
-                val json = JSONObject(conn.inputStream.bufferedReader().readText())
-                val tag = json.optString("tag_name").removePrefix("v").trim()
-                if (tag.isEmpty() || !isNewerVersion(tag, currentVersionName())) return@Thread
-                // Always download from the PERMANENT address: every release
-                // ships a constant-name "PalletPro.apk" asset, so
-                // releases/latest/download/PalletPro.apk always serves the
-                // newest build — the update URL never changes.
-                val apkUrl = "https://github.com/eslamfifty40-byte/PalletPro/releases/latest/download/PalletPro.apk"
-                runOnUiThread { showUpdateDialog(tag, apkUrl) }
-            } catch (e: Exception) { /* offline etc. — stay silent */ }
+                val out = UpdateChecker.runCheck(this)
+                if (out.status == UpdateChecker.Status.FOUND) {
+                    runOnUiThread { maybeShowPendingUpdate() }
+                }
+            } catch (e: Exception) { /* the next trigger retries */ }
+            updateCheckInFlight = false
+        }.start()
+    }
+
+    /**
+     * Manual «التحقق من التحديثات» (Account tab): runs a check NOW and
+     * ALWAYS reports visibly — the update dialog when one is found, an
+     * «أنت على أحدث نسخة» toast when current, or a failure toast.
+     * No silent path.
+     */
+    private fun manualUpdateCheck(btn: Button) {
+        if (updateCheckInFlight) return
+        updateCheckInFlight = true
+        btn.isEnabled = false
+        Thread {
+            val out = try {
+                UpdateChecker.runCheck(this)
+            } catch (e: Exception) {
+                UpdateChecker.Outcome(UpdateChecker.Status.FAILED, null)
+            }
+            updateCheckInFlight = false
+            runOnUiThread {
+                btn.isEnabled = true
+                when (out.status) {
+                    UpdateChecker.Status.FOUND -> maybeShowPendingUpdate(force = true)
+                    UpdateChecker.Status.UP_TO_DATE ->
+                        toast(String.format(Lang.t("update_up_to_date"), "v" + currentVersionName()))
+                    UpdateChecker.Status.FAILED -> toast(Lang.t("update_check_failed"))
+                }
+            }
         }.start()
     }
 
