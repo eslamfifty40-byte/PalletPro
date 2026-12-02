@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Drawables referenced by name via getIdentifier() (seed listings/founder)
+     must survive resource shrinking in release builds. -->
+<resources xmlns:tools="http://schemas.android.com/tools"
+    tools:keep="@drawable/founder,@drawable/pallet1,@drawable/pallet2,@drawable/pallet3,@drawable/pallet4" />

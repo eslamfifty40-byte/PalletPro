@@ -62,18 +62,57 @@ fun money(v: Double): String = if (v == v.toLong().toDouble()) "€${v.toLong()}
 object Store {
     private lateinit var prefs: SharedPreferences
 
+    @Volatile
+    private var initialized = false
+
+    private val collections = listOf("users", "listings", "orders", "requests", "offers", "notifications")
+
     fun init(ctx: Context) {
+        if (initialized) return
         prefs = ctx.getSharedPreferences("palletpro_data", Context.MODE_PRIVATE)
+        // Encrypted storage: all JSON collections are AES-GCM encrypted with a
+        // Keystore key (see SecureStore). Legacy plaintext is migrated once.
+        SecureStore.init()
+        if (SecureStore.enabled) migratePlaintext()
         if (!prefs.getBoolean("seeded", false)) seed()
+        initialized = true
     }
 
-    // ---------- generic JSON collection helpers ----------
+    private fun migratePlaintext() {
+        val e = prefs.edit()
+        for (k in collections) {
+            val v = prefs.getString(k, null) ?: continue
+            if (SecureStore.decrypt(v) == null) {
+                SecureStore.encrypt(v)?.let { e.putString(k, it) }
+            }
+        }
+        e.apply()
+    }
+
+    // ---------- generic JSON collection helpers (encrypted at rest) ----------
     private fun getArr(key: String): JSONArray = try {
-        JSONArray(prefs.getString(key, "[]") ?: "[]")
+        val raw = prefs.getString(key, null) ?: return JSONArray()
+        val json = if (SecureStore.enabled) (SecureStore.decrypt(raw) ?: "[]") else raw
+        JSONArray(json)
     } catch (e: Exception) { JSONArray() }
 
     private fun putArr(key: String, arr: JSONArray) {
-        prefs.edit().putString(key, arr.toString()).apply()
+        val s = arr.toString()
+        val stored = if (SecureStore.enabled) (SecureStore.encrypt(s) ?: s) else s
+        prefs.edit().putString(key, stored).apply()
+    }
+
+    private fun getSecret(key: String): String? {
+        val raw = prefs.getString(key, null) ?: return null
+        return if (SecureStore.enabled) (SecureStore.decrypt(raw) ?: raw) else raw
+    }
+
+    private fun putSecret(key: String, v: String?) {
+        if (v == null) {
+            prefs.edit().remove(key).apply(); return
+        }
+        val stored = if (SecureStore.enabled) (SecureStore.encrypt(v) ?: v) else v
+        prefs.edit().putString(key, stored).apply()
     }
 
     fun all(key: String): List<JSONObject> {
@@ -101,16 +140,16 @@ object Store {
     fun find(key: String, id: String): JSONObject? =
         all(key).firstOrNull { it.optString("id") == id }
 
-    // ---------- session ----------
+    // ---------- session (also encrypted at rest) ----------
     var sessionEmail: String?
-        get() = prefs.getString("session_email", null)
-        set(v) { prefs.edit().putString("session_email", v).apply() }
+        get() = getSecret("session_email")
+        set(v) { putSecret("session_email", v) }
     var sessionName: String?
-        get() = prefs.getString("session_name", null)
-        set(v) { prefs.edit().putString("session_name", v).apply() }
+        get() = getSecret("session_name")
+        set(v) { putSecret("session_name", v) }
     var sessionRole: String?
-        get() = prefs.getString("session_role", null)
-        set(v) { prefs.edit().putString("session_role", v).apply() }
+        get() = getSecret("session_role")
+        set(v) { putSecret("session_role", v) }
     var lang: String
         get() = prefs.getString("lang", "ar") ?: "ar"
         set(v) { prefs.edit().putString("lang", v).apply() }
@@ -170,7 +209,7 @@ object Store {
 }
 
 /**
- * Online sync stub: when [ApiConfig.BASE_URL] points at the live backend,
+ * Online sync layer: when [ApiConfig.BASE_URL] points at the live backend,
  * push/pull of listings/orders/requests/notifications happens here.
  * Local mode (current default) needs no network and never blocks the UI.
  */
@@ -179,5 +218,67 @@ object SyncManager {
     fun syncNow() {
         // TODO: POST local changes to ApiConfig.BASE_URL, then merge server state.
         // Intentionally a no-op in local mode so startup stays instant (no lag).
+    }
+
+    /**
+     * Background check used by [SyncJobService] — runs even when the app is
+     * closed. Compares stored watermarks and posts system notifications for:
+     * new listings (any seller), orders released to me, offers on my requests.
+     * First run only sets the watermarks (no notification flood).
+     */
+    fun checkForUpdates(ctx: android.content.Context) {
+        val serverOnline = !ApiConfig.BASE_URL.contains("example.com")
+        if (serverOnline) {
+            // TODO (online): GET ${ApiConfig.BASE_URL}sync with the session
+            // token, merge server listings/orders/offers into Store, then run
+            // the same local watermark pass below.
+        }
+        Lang.code = Store.lang
+        val wm = ctx.getSharedPreferences("palletpro_sync", android.content.Context.MODE_PRIVATE)
+        val me = Store.sessionEmail
+        val firstRun = !wm.contains("last_listing_ts")
+
+        var lastListing = wm.getLong("last_listing_ts", 0L)
+        var newestListing = lastListing
+        for (l in Store.all("listings")) {
+            val ts = l.optLong("ts")
+            if (ts > newestListing) newestListing = ts
+            if (!firstRun && ts > lastListing && l.optString("sellerEmail") != me) {
+                Notify.post(ctx, "PALLET PRO", Lang.t("n_new_listing") + " " + l.optString("title"))
+            }
+        }
+
+        var newestOrder = wm.getLong("last_order_ts", 0L)
+        var newestOffer = wm.getLong("last_offer_ts", 0L)
+        if (me != null) {
+            val lastOrder = wm.getLong("last_order_ts", 0L)
+            for (o in Store.all("orders")) {
+                val ts = o.optLong("ts")
+                if (o.optString("sellerEmail") == me && o.optString("status") == "RELEASED") {
+                    if (ts > newestOrder) newestOrder = ts
+                    if (!firstRun && ts > lastOrder) {
+                        Notify.post(ctx, "PALLET PRO", Lang.t("n_order_released") + " " + o.optString("title"))
+                    }
+                }
+            }
+            val lastOffer = wm.getLong("last_offer_ts", 0L)
+            val myReqIds = Store.all("requests")
+                .filter { it.optString("ownerEmail") == me }
+                .map { it.optString("id") }.toSet()
+            for (of in Store.all("offers")) {
+                val ts = of.optLong("ts")
+                if (of.optString("requestId") in myReqIds) {
+                    if (ts > newestOffer) newestOffer = ts
+                    if (!firstRun && ts > lastOffer) {
+                        Notify.post(ctx, "PALLET PRO", Lang.t("n_offer"))
+                    }
+                }
+            }
+        }
+        wm.edit()
+            .putLong("last_listing_ts", newestListing)
+            .putLong("last_order_ts", newestOrder)
+            .putLong("last_offer_ts", newestOffer)
+            .apply()
     }
 }

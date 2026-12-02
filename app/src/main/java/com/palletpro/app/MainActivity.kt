@@ -76,7 +76,17 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         Store.init(this)
         Lang.code = Store.lang
+        // Integrity: release builds refuse to run with a debugger attached or
+        // a mismatched signing certificate (see AppSecurity).
+        if (!AppSecurity.verifyOrBlock(this)) {
+            Toast.makeText(this, "PALLET PRO — integrity check failed", Toast.LENGTH_LONG).show()
+            finish()
+            return
+        }
         SyncManager.syncNow()
+        // Background operation: periodic job checks for new listings/orders/
+        // offers and notifies even while the app is closed.
+        SyncJobService.schedule(this)
 
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -271,25 +281,11 @@ class MainActivity : AppCompatActivity() {
 
     // ---------------- notifications ----------------
     private fun createNotifChannel() {
-        if (Build.VERSION.SDK_INT >= 26) {
-            val nm = getSystemService(NotificationManager::class.java)
-            nm?.createNotificationChannel(
-                NotificationChannel("palletpro", "PALLET PRO", NotificationManager.IMPORTANCE_DEFAULT)
-            )
-        }
+        Notify.ensureChannel(this)
     }
 
     private fun pushSystemNotification(title: String, text: String) {
-        if (Build.VERSION.SDK_INT >= 33 &&
-            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return
-        val n: Notification = if (Build.VERSION.SDK_INT >= 26) {
-            Notification.Builder(this, "palletpro")
-        } else {
-            @Suppress("DEPRECATION") Notification.Builder(this)
-        }.setSmallIcon(R.mipmap.ic_launcher)
-            .setContentTitle(title).setContentText(text)
-            .setAutoCancel(true).build()
-        getSystemService(NotificationManager::class.java)?.notify((System.currentTimeMillis() % 100000).toInt(), n)
+        Notify.post(this, title, text)
     }
 
     // ---------------- home ----------------

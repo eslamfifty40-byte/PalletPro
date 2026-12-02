@@ -34,7 +34,9 @@ android {
             if (System.getenv("PALLET_KEYSTORE")) {
                 signingConfig signingConfigs.release
             }
-            minifyEnabled false
+            // Anti-modification hardening: code obfuscation + resource shrinking.
+            minifyEnabled true
+            shrinkResources true
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
         }
         debug {
