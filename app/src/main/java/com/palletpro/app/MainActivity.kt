@@ -984,9 +984,15 @@ class MainActivity : AppCompatActivity() {
         return backBar
     }
 
-    // Bottom-nav tab views (icon + label), kept so the active tab can be
-    // re-styled (gold) on every tab switch.
-    private val navItems = mutableMapOf<String, Pair<TextView, TextView>>()
+    // Bottom-nav tab views (icon box + label), kept so the active tab can
+    // be re-styled (gold) on every tab switch. The first element is the
+    // FIXED-SIZE icon box (see buildNav), never the raw glyph view.
+    private val navItems = mutableMapOf<String, Pair<View, TextView>>()
+
+    // The fixed bottom-nav icon box: ONE size for all six items, so every
+    // icon shares the same vertical center (level-row rule, buildNav).
+    private val ICON_BOX_W get() = dp(54)
+    private val ICON_BOX_H get() = dp(38)
 
     private fun buildNav(): View {
         val bar = LinearLayout(this).apply {
@@ -994,13 +1000,22 @@ class MainActivity : AppCompatActivity() {
             setBackgroundColor(Color.parseColor("#1E170E"))
             setPadding(dp(2), dp(6), dp(2), dp(8))
         }
-        // Every tab: a LARGE, distinct icon (29sp glyph) above its label.
-        // The active tab gets a gold-outlined pill behind the icon + a
+        // LEVEL-ROW RULE (owner, v1.0.13: «مفيش واحدة طالعة وواحدة نازلة»):
+        // EVERY item — emoji tabs AND the WhatsApp drawable — puts its icon
+        // inside a FIXED-SIZE box (ICON_BOX_W x ICON_BOX_H, identical for
+        // all six) with the content gravity-centered, and every label gets
+        // the SAME size and the SAME top margin. Emoji glyphs render at
+        // slightly different visual heights per glyph/font; the fixed box
+        // absorbs that, so all icons share one vertical center and all
+        // label baselines line up exactly.
+        // The active tab gets a gold-outlined pill behind its icon box + a
         // bright-gold bold label; inactive labels stay bold and bright
         // (full contrast on the dark bar — never faded or clipped).
+        // Order = bar start -> end: «المطور» FIRST (rightmost in Arabic,
+        // mirroring with layout direction), then the five tabs.
         val tabs = listOf(
+            Triple("developer", "tab_developer", ""),          // WhatsApp «المطور» — FIRST item (bar start), an ACTION, not a tab (see branch below)
             Triple("home", "tab_home", "\uD83C\uDFE0"),        // 🏠 home
-            Triple("developer", "tab_developer", ""),          // WhatsApp «المطور» — action item beside Home, NOT a tab (see branch below)
             Triple("market", "tab_market", "\uD83D\uDED2"),    // 🛒 market/cart (🏪 removed: its glyph bakes in a «24» sign on OPPO/ColorOS)
             Triple("requests", "tab_requests", "\uD83D\uDCCB"), // 📋 buy requests
             Triple("notifs", "tab_notifs", "\uD83D\uDD14"),    // 🔔 notifications
@@ -1021,33 +1036,48 @@ class MainActivity : AppCompatActivity() {
                 maxLines = 2
                 setSingleLine(false)
                 setLineSpacing(0f, 0.95f)
-                setPadding(dp(1), dp(1), dp(1), 0)
+                setPadding(dp(1), 0, dp(1), 0)
+                // ONE shared label top margin for all six items.
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+                    .apply { topMargin = dp(2) }
+            }
+            // The fixed-size icon box: identical dimensions for every item,
+            // content centered both axes. The active-tab pill is painted on
+            // THIS box (updateNavStyles), so the highlight is level too.
+            val iconBox = FrameLayout(this).apply {
+                layoutParams = LinearLayout.LayoutParams(ICON_BOX_W, ICON_BOX_H)
             }
             if (key == "developer") {
                 // «التواصل بالمطور»: an ACTION item, not a tab — the real
-                // WhatsApp logo (vector asset ic_whatsapp, not an emoji)
-                // opens the developer's WhatsApp chat directly. It is
-                // deliberately NOT registered in navItems, so
-                // updateNavStyles() can never paint it as the selected tab.
+                // WhatsApp app icon (vector asset ic_whatsapp: green rounded
+                // square + white glyph, not an emoji) opens the developer's
+                // WhatsApp chat directly. Rendered at dp(29) — the same slot
+                // size as the 29sp emoji glyphs — centered in the same fixed
+                // box as every other icon. It is deliberately NOT registered
+                // in navItems, so updateNavStyles() can never paint it as
+                // the selected tab.
                 val waIcon = ImageView(this@MainActivity).apply {
                     setImageResource(R.drawable.ic_whatsapp)
                     scaleType = ImageView.ScaleType.FIT_CENTER
-                    layoutParams = LinearLayout.LayoutParams(dp(36), dp(36))
-                    setPadding(dp(3), dp(2), dp(3), dp(2))
+                    layoutParams = FrameLayout.LayoutParams(dp(29), dp(29))
+                        .apply { gravity = Gravity.CENTER }
                 }
-                wrap.addView(waIcon)
+                iconBox.addView(waIcon)
+                wrap.addView(iconBox)
                 wrap.addView(labelTv)
                 bar.addView(wrap)
                 continue
             }
             val iconTv = tv(icon, 29f).apply {
                 gravity = Gravity.CENTER
-                setPadding(dp(12), dp(3), dp(12), dp(3))
+                layoutParams = FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
             }
+            iconBox.addView(iconTv)
             if (key == "notifs") {
-                // Unread badge overlays the bell icon's top corner.
-                val frame = FrameLayout(this@MainActivity)
-                frame.addView(iconTv)
+                // Unread badge overlays the bell icon box's top corner —
+                // anchored to the same fixed box as every other icon.
                 notifBadge = tv("", 11f, true, Color.WHITE).apply {
                     gravity = Gravity.CENTER
                     background = GradientDrawable().apply {
@@ -1059,13 +1089,11 @@ class MainActivity : AppCompatActivity() {
                         .apply { gravity = Gravity.TOP or Gravity.END }
                     visibility = View.GONE
                 }
-                frame.addView(notifBadge)
-                wrap.addView(frame)
-            } else {
-                wrap.addView(iconTv)
+                iconBox.addView(notifBadge)
             }
+            wrap.addView(iconBox)
             wrap.addView(labelTv)
-            navItems[key] = iconTv to labelTv
+            navItems[key] = iconBox to labelTv
             bar.addView(wrap)
         }
         updateNavStyles()
@@ -1074,9 +1102,9 @@ class MainActivity : AppCompatActivity() {
 
     private fun updateNavStyles() {
         for ((key, views) in navItems) {
-            val (iconTv, labelTv) = views
+            val (iconBox, labelTv) = views
             val active = key == currentTab
-            iconTv.background = if (active) GradientDrawable().apply {
+            iconBox.background = if (active) GradientDrawable().apply {
                 setColor(Color.parseColor("#3A2C10")); cornerRadius = dp(14).toFloat()
                 setStroke(dp(1), Color.parseColor("#C99700"))
             } else null
