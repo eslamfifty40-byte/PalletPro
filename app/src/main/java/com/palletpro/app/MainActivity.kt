@@ -711,7 +711,7 @@ class MainActivity : AppCompatActivity() {
         // (full contrast on the dark bar — never faded or clipped).
         val tabs = listOf(
             Triple("home", "tab_home", "\uD83C\uDFE0"),        // 🏠 home
-            Triple("market", "tab_market", "\uD83C\uDFEA"),    // 🏪 market/store
+            Triple("market", "tab_market", "\uD83D\uDED2"),    // 🛒 market/cart (🏪 removed: its glyph bakes in a «24» sign on OPPO/ColorOS)
             Triple("requests", "tab_requests", "\uD83D\uDCCB"), // 📋 buy requests
             Triple("notifs", "tab_notifs", "\uD83D\uDD14"),    // 🔔 notifications
             Triple("account", "tab_account", "\uD83D\uDC64")   // 👤 account
