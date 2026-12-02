@@ -140,9 +140,17 @@ object UpdateChecker {
         if (out.status == Status.FOUND) {
             val v = out.version ?: return
             if (Store.updateNotifiedVersion != v) {
-                Store.updateNotifiedVersion = v
                 Lang.code = Store.lang
-                Notify.postUpdate(ctx, v)
+                // Mark notified ONLY after the notification actually
+                // posted (v1.0.17, audit fix #14): if the notifications
+                // permission is missing, postUpdate returns false and
+                // the version stays un-notified, so a later run — after
+                // the user grants the permission — announces it then.
+                // (The in-app dialog path via pendingUpdateVersion is
+                // unaffected either way.)
+                if (Notify.postUpdate(ctx, v)) {
+                    Store.updateNotifiedVersion = v
+                }
             }
         }
     }

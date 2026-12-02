@@ -65,7 +65,7 @@ object Store {
     @Volatile
     private var initialized = false
 
-    private val collections = listOf("users", "listings", "orders", "requests", "offers", "notifications", "payment_methods", "messages")
+    private val collections = listOf("users", "listings", "orders", "requests", "offers", "notifications", "payment_methods", "messages", "market_prices")
 
     fun init(ctx: Context) {
         if (initialized) return
@@ -74,13 +74,17 @@ object Store {
         // Keystore key (see SecureStore). Legacy plaintext is migrated once.
         SecureStore.init()
         if (SecureStore.enabled) migratePlaintext()
-        // Seed the single admin (owner) password on FRESH installs only —
-        // only a fresh SALTED hash is stored (encrypted). The initial
-        // password is the owner's official one (ApiConfig.OWNER_ADMIN_PASSWORD;
-        // the admin can change it later from the admin panel). Existing
-        // installs keep their stored hash — see verifyAdminPassword for the
-        // owner-directed migration that covers them.
-        if (getSecret("admin_pw_hash") == null) {
+        // Seed the single admin (owner) password ONLY when no admin hash
+        // exists at all (fresh installs): a fresh SALTED hash of the
+        // initial password (ApiConfig.OWNER_ADMIN_PASSWORD) is stored,
+        // encrypted. The check is on the RAW preference (v1.0.17, audit
+        // fix #4): an existing-but-undecryptable value must NEVER trigger
+        // a re-seed — that would silently revert the owner's changed
+        // password to the initial one. Once a hash exists, the initial
+        // password is accepted only while it still matches that hash
+        // (see verifyAdminPassword), and the admin can change the
+        // password from the panel or recover it by emailed code.
+        if (prefs.getString("admin_pw_hash", null) == null) {
             putSecret("admin_pw_hash", saltedHash(ApiConfig.OWNER_ADMIN_PASSWORD))
         }
         if (!prefs.getBoolean("seeded_v2", false)) {
@@ -94,43 +98,99 @@ object Store {
      *  pending codes, admins list) — encrypted exactly like collections. */
     private val secretKeys = listOf(
         "admin_pw_hash", "mail_user", "mail_app_password", "pending_flow",
-        "session_email", "session_name", "session_role", "admin_emails")
+        "session_email", "session_name", "session_role", "admin_emails",
+        "admin_managers", "admin_recovery")
 
     private fun migratePlaintext() {
         val e = prefs.edit()
         for (k in collections + secretKeys) {
             val v = prefs.getString(k, null) ?: continue
-            if (SecureStore.decrypt(v) == null) {
-                SecureStore.encrypt(v)?.let { e.putString(k, it) }
-            }
+            if (SecureStore.decrypt(v) != null) continue // already encrypted
+            // Decrypt failed: migrate ONLY values that are recognizably
+            // legacy PLAINTEXT. A value that looks like ciphertext (long
+            // pure-Base64) but no longer decrypts — e.g. the Keystore key
+            // was invalidated — is left EXACTLY as stored (v1.0.17, audit
+            // fix #4): re-encrypting it as "plaintext" would corrupt the
+            // data beyond recovery.
+            if (looksLikeCiphertext(v)) continue
+            SecureStore.encrypt(v)?.let { e.putString(k, it) }
         }
         e.apply()
     }
+
+    /** Heuristic for migratePlaintext: could [v] be AES-GCM ciphertext
+     *  (Base64 of IV‖ciphertext) rather than a legacy plaintext value?
+     *  Legacy plaintext formats are excluded first: JSON collections /
+     *  pending flows start with [ or {, emails contain @, salted hashes
+     *  contain :, and a legacy plain SHA-256 hash is 64 hex chars. */
+    private fun looksLikeCiphertext(v: String): Boolean {
+        if (v.startsWith("[") || v.startsWith("{")) return false
+        if (v.contains("@") || v.contains(":")) return false
+        if (v.matches(Regex("^[0-9a-fA-F]{64}$"))) return false
+        return v.length >= 40 && v.matches(Regex("^[A-Za-z0-9+/]+={0,2}$"))
+    }
+
+    // ---------- failed-read protection (v1.0.17, audit fix #4) ----------
+    // A read that FAILS (value present but undecryptable / unparseable)
+    // is fundamentally different from a MISSING key: the stored bytes
+    // may still be recoverable (e.g. a transient Keystore failure), so
+    // they must NEVER be overwritten by the empty result of that failed
+    // read — the old getArr silently returned [] and the next add/update
+    // wrote the emptiness back over the ciphertext, permanently wiping
+    // the collection. Keys whose read failed are remembered for the
+    // process lifetime and every write to them is refused; the data on
+    // disk stays intact and a later app start can read it again.
+    private val failedReads = mutableSetOf<String>()
+
+    private fun markReadFailed(key: String) {
+        synchronized(failedReads) { failedReads.add(key) }
+    }
+
+    private fun readFailed(key: String): Boolean =
+        synchronized(failedReads) { key in failedReads }
 
     // ---------- generic JSON collection helpers (ENCRYPTED at rest) ----------
     // SECURITY (v1.0.7 audit): there is NO plaintext fallback anywhere.
     // Values are only ever written as AES-GCM ciphertext; if encryption
     // were unavailable the write is dropped rather than persisted in
     // plaintext, and reads of undecryptable values yield empty/null.
-    private fun getArr(key: String): JSONArray = try {
-        val raw = prefs.getString(key, null) ?: return JSONArray()
-        JSONArray(SecureStore.decrypt(raw) ?: "[]")
-    } catch (e: Exception) { JSONArray() }
+    private fun getArr(key: String): JSONArray {
+        val raw = prefs.getString(key, null) ?: return JSONArray() // missing = empty, fine
+        val plain = SecureStore.decrypt(raw)
+        if (plain == null) {
+            // Present but UNDECRYPTABLE: a failure, not emptiness.
+            markReadFailed(key)
+            return JSONArray()
+        }
+        return try {
+            JSONArray(plain)
+        } catch (e: Exception) {
+            markReadFailed(key)
+            JSONArray()
+        }
+    }
 
     private fun putArr(key: String, arr: JSONArray) {
+        // Never overwrite data whose read failed with (possibly empty)
+        // replacement content — the stored ciphertext stays intact.
+        if (readFailed(key)) return
         val stored = SecureStore.encrypt(arr.toString()) ?: return
         prefs.edit().putString(key, stored).apply()
     }
 
     private fun getSecret(key: String): String? {
-        val raw = prefs.getString(key, null) ?: return null
-        return SecureStore.decrypt(raw)
+        val raw = prefs.getString(key, null) ?: return null // missing
+        val v = SecureStore.decrypt(raw)
+        if (v == null) markReadFailed(key) // present but undecryptable
+        return v
     }
 
     private fun putSecret(key: String, v: String?) {
         if (v == null) {
             prefs.edit().remove(key).apply(); return
         }
+        // Same rule as collections: never overwrite an unreadable value.
+        if (readFailed(key)) return
         val stored = SecureStore.encrypt(v) ?: return
         prefs.edit().putString(key, stored).apply()
     }
@@ -183,24 +243,29 @@ object Store {
     }
 
     /**
-     * Admin SIGN-IN check, with the owner-directed password migration:
-     * installs seeded by an earlier version still hold the OLD admin
-     * password's hash (updates never re-seed), so the owner's current
-     * password would never match on them. When the attempted password IS
-     * the owner's current official password (ApiConfig.OWNER_ADMIN_PASSWORD)
-     * but the stored hash does not match it, the stored hash is REPLACED
-     * with a fresh salted hash of it and the sign-in succeeds. If the
-     * stored hash already matches, this is just the normal path.
-     * Any other password is verified against the stored hash only.
+     * Admin SIGN-IN check (v1.0.17, audit fix #1): the password is
+     * verified against the STORED hash ONLY. The pre-v1.0.17 build also
+     * accepted the ApiConfig.OWNER_ADMIN_PASSWORD constant directly and
+     * re-seeded the hash with it on every such sign-in — a hardcoded
+     * backdoor that a password change could never revoke (the constant
+     * ships inside the APK). That path is GONE: the constant now serves
+     * solely as the INITIAL password seeded on fresh installs (only
+     * when no admin hash exists at all — see init), and it keeps
+     * working only while it still matches the stored hash. An owner who
+     * changed his password and forgets it recovers through the emailed
+     * code flow («نسيت كلمة سر الأدمن» on the admin unlock screen →
+     * [adminRecoveryJson]), never through a constant.
      */
-    fun verifyAdminPassword(pw: String): Boolean {
-        if (checkAdminPassword(pw)) return true
-        if (pw == ApiConfig.OWNER_ADMIN_PASSWORD) {
-            adminPwHash = saltedHash(pw)
-            return true
-        }
-        return false
-    }
+    fun verifyAdminPassword(pw: String): Boolean = checkAdminPassword(pw)
+
+    /** In-progress ADMIN-password recovery flow (code, expiry, attempts)
+     *  for the PRIMARY admin — encrypted, and kept separate from the
+     *  user [pendingJson] flow so the two can never clobber each other.
+     *  The code is emailed to the owner mailbox only; co-admins never
+     *  get admin-password recovery. */
+    var adminRecoveryJson: String?
+        get() = getSecret("admin_recovery")
+        set(v) { putSecret("admin_recovery", v) }
 
     // ---------- admins list (owner-managed, encrypted) ----------
     /**
@@ -584,6 +649,19 @@ object Store {
         all("messages").filter { it.optString("orderId") == orderId }
             .sortedBy { it.optLong("ts") }
 
+    /** Permanently deletes an order's whole chat thread (v1.0.17,
+     *  audit fix #12): part of the admin's permanent order delete, so
+     *  no orphan messages outlive their order. */
+    fun removeMessagesFor(orderId: String) {
+        val arr = getArr("messages")
+        val out = JSONArray()
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            if (o.optString("orderId") != orderId) out.put(o)
+        }
+        putArr("messages", out)
+    }
+
     /** Messages in [orderId]'s thread from the OTHER party that [email]
      *  has not opened the thread since. */
     fun chatUnreadCount(email: String?, orderId: String): Int {
@@ -673,10 +751,19 @@ object SyncManager {
         if (me != null) {
             val lastOrder = wm.getLong("last_order_ts", 0L)
             for (o in Store.all("orders")) {
-                val ts = o.optLong("ts")
                 if (o.optString("sellerEmail") == me && o.optString("status") == "RELEASED") {
-                    if (ts > newestOrder) newestOrder = ts
-                    if (!firstRun && ts > lastOrder) {
+                    // Release detection keys off the RELEASE time
+                    // (v1.0.17, audit fix #10): the order's creation ts
+                    // never changes at release, so a long-pending order
+                    // released late was permanently suppressed by any
+                    // newer released order's watermark. Orders released
+                    // before v1.0.17 have no releasedAt — fall back to
+                    // their creation ts for those.
+                    val relTs = o.optLong("releasedAt").let {
+                        if (it > 0L) it else o.optLong("ts")
+                    }
+                    if (relTs > newestOrder) newestOrder = relTs
+                    if (!firstRun && relTs > lastOrder) {
                         Notify.post(ctx, "PALLET PRO", Lang.t("n_order_released") + " " + o.optString("title"))
                     }
                 }

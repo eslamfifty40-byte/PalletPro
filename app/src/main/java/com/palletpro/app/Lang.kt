@@ -156,7 +156,15 @@ object Lang {
         "crop_title" to "ضبط الصورة", "crop_hint" to "اسحب الصورة لتحريكها، وكبّرها بإصبعين أو بالشريط",
         "generic_error" to "حصلت مشكلة — حاول تاني",
         "phone_private_note" to "رقم تليفونك ما بيظهرش لأي حد — بيظهر بس للطرف التاني في طلبك بعد ما الإدارة تأكد الدفع ويتحرر الطلب",
-        "scam_warning" to "⚠️ تحذير من النصب: لا تدفع ثمن البضاعة بتحويل بنكي للبائع — الأفضل الدفع نقدًا عند استلام بضاعتك"
+        "scam_warning" to "⚠️ تحذير من النصب: لا تدفع ثمن البضاعة بتحويل بنكي للبائع — الأفضل الدفع نقدًا عند استلام بضاعتك",
+        "forgot_admin_pw" to "نسيت كلمة سر الأدمن؟", "admin_recovery_title" to "استعادة كلمة سر الأدمن",
+        "admin_recovery_msg" to "هيتبعت كود من 6 أرقام على بريد المالك الرسمي — اكتب الكود وكلمة السر الجديدة هنا",
+        "no_password_use_gmail" to "الحساب ده لسه ملوش كلمة سر — دوس «تسجيل الدخول بـ Gmail» واستلم كود التحقق، وبعد الدخول عيّن كلمة سر من حسابي",
+        "resend_code" to "إعادة إرسال الكود", "resend_wait" to "استنى %1\$d ثانية وبعدين اطلب كود جديد", "code_resent" to "اتبعت كود جديد على إيميلك",
+        "qty_exceeds_stock" to "الكمية المطلوبة أكبر من المتاح (%1\$d بس)", "order_already_exists" to "لديك طلب قائم لهذا العرض — تابع طلبك من حسابي",
+        "confirm_release_msg" to "تأكيد الدفع وتحرير الطلب «%1\$s»؟ التحرير بيفتح التواصل بين المشتري والبائع ومفيش تراجع عنه",
+        "confirm_cancel_msg" to "إلغاء الطلب ده نهائي وهيتم إشعار المشتري والبائع. متأكد؟",
+        "n_order_deleted" to "حذفت الإدارة الطلب نهائيًا:", "update_checking" to "جارٍ التحقق من التحديثات…"
     )
 
     private val en = mapOf(
@@ -296,7 +304,15 @@ object Lang {
         "crop_title" to "Adjust photo", "crop_hint" to "Drag to move the photo; pinch or use the slider to zoom",
         "generic_error" to "Something went wrong — try again",
         "phone_private_note" to "Your phone number is never shown to anyone — it appears only to the other party of your order after the admin confirms the payment and the order is released",
-        "scam_warning" to "⚠️ Scam warning: do not pay for the goods by bank transfer to the seller — it is safer to pay in cash when you receive your goods"
+        "scam_warning" to "⚠️ Scam warning: do not pay for the goods by bank transfer to the seller — it is safer to pay in cash when you receive your goods",
+        "forgot_admin_pw" to "Forgot the admin password?", "admin_recovery_title" to "Admin password recovery",
+        "admin_recovery_msg" to "A 6-digit code will be sent to the official owner mailbox — enter the code and the new password here",
+        "no_password_use_gmail" to "This account has no password yet — tap “Sign in with Gmail” to get a verification code, then set a password from My Account",
+        "resend_code" to "Resend code", "resend_wait" to "Wait %1\$d seconds before requesting a new code", "code_resent" to "A new code was sent to your email",
+        "qty_exceeds_stock" to "Requested quantity exceeds the available stock (only %1\$d)", "order_already_exists" to "You already have an open order for this listing — follow it from My Account",
+        "confirm_release_msg" to "Confirm payment and release the order “%1\$s”? Releasing opens contact between buyer and seller and cannot be undone",
+        "confirm_cancel_msg" to "Cancelling this order is final and both buyer and seller will be notified. Are you sure?",
+        "n_order_deleted" to "The administration permanently deleted the order:", "update_checking" to "Checking for updates…"
     )
 
     private val fr = mapOf(
@@ -436,7 +452,15 @@ object Lang {
         "crop_title" to "Ajuster la photo", "crop_hint" to "Faites glisser pour déplacer ; pincez ou utilisez le curseur pour zoomer",
         "generic_error" to "Un problème est survenu — réessayez",
         "phone_private_note" to "Votre numéro de téléphone n'est jamais affiché à qui que ce soit — il n'apparaît à l'autre partie de votre commande qu'après la confirmation du paiement par l'admin et la libération de la commande",
-        "scam_warning" to "⚠️ Attention aux arnaques : ne payez pas les marchandises par virement bancaire au vendeur — il est plus sûr de payer en espèces lorsque vous recevez vos marchandises"
+        "scam_warning" to "⚠️ Attention aux arnaques : ne payez pas les marchandises par virement bancaire au vendeur — il est plus sûr de payer en espèces lorsque vous recevez vos marchandises",
+        "forgot_admin_pw" to "Mot de passe admin oublié ?", "admin_recovery_title" to "Récupération du mot de passe admin",
+        "admin_recovery_msg" to "Un code à 6 chiffres sera envoyé à la boîte mail officielle du propriétaire — saisissez le code et le nouveau mot de passe ici",
+        "no_password_use_gmail" to "Ce compte n'a pas encore de mot de passe — touchez « Se connecter avec Gmail » pour recevoir un code de vérification, puis définissez un mot de passe depuis Mon compte",
+        "resend_code" to "Renvoyer le code", "resend_wait" to "Attendez %1\$d secondes avant de demander un nouveau code", "code_resent" to "Un nouveau code a été envoyé à votre e-mail",
+        "qty_exceeds_stock" to "La quantité demandée dépasse le stock disponible (%1\$d seulement)", "order_already_exists" to "Vous avez déjà une commande en cours pour cette annonce — suivez-la depuis Mon compte",
+        "confirm_release_msg" to "Confirmer le paiement et libérer la commande « %1\$s » ? La libération ouvre le contact entre l'acheteur et le vendeur et est irréversible",
+        "confirm_cancel_msg" to "L'annulation de cette commande est définitive et l'acheteur et le vendeur seront avertis. Vous êtes sûr ?",
+        "n_order_deleted" to "L'administration a supprimé définitivement la commande :", "update_checking" to "Vérification des mises à jour…"
     )
 
     private val it = mapOf(
@@ -576,7 +600,15 @@ object Lang {
         "crop_title" to "Regola la foto", "crop_hint" to "Trascina per spostare; pizzica o usa il cursore per zoomare",
         "generic_error" to "Si è verificato un problema — riprova",
         "phone_private_note" to "Il tuo numero di telefono non viene mai mostrato a nessuno — appare solo all'altra parte del tuo ordine dopo che l'admin ha confermato il pagamento e l'ordine è stato rilasciato",
-        "scam_warning" to "⚠️ Attenzione alle truffe: non pagare la merce tramite bonifico bancario al venditore — è più sicuro pagare in contanti quando ricevi la merce"
+        "scam_warning" to "⚠️ Attenzione alle truffe: non pagare la merce tramite bonifico bancario al venditore — è più sicuro pagare in contanti quando ricevi la merce",
+        "forgot_admin_pw" to "Password admin dimenticata?", "admin_recovery_title" to "Recupero password admin",
+        "admin_recovery_msg" to "Un codice di 6 cifre verrà inviato alla casella ufficiale del proprietario — inserisci qui il codice e la nuova password",
+        "no_password_use_gmail" to "Questo account non ha ancora una password — tocca «Accedi con Gmail» per ricevere un codice di verifica, poi imposta una password da Il mio account",
+        "resend_code" to "Reinvia codice", "resend_wait" to "Attendi %1\$d secondi prima di richiedere un nuovo codice", "code_resent" to "Un nuovo codice è stato inviato alla tua email",
+        "qty_exceeds_stock" to "La quantità richiesta supera la disponibilità (solo %1\$d)", "order_already_exists" to "Hai già un ordine aperto per questo annuncio — seguilo da Il mio account",
+        "confirm_release_msg" to "Confermare il pagamento e rilasciare l'ordine «%1\$s»? Il rilascio apre il contatto tra acquirente e venditore e non può essere annullato",
+        "confirm_cancel_msg" to "L'annullamento di questo ordine è definitivo e acquirente e venditore saranno avvisati. Sei sicuro?",
+        "n_order_deleted" to "L'amministrazione ha eliminato definitivamente l'ordine:", "update_checking" to "Verifica aggiornamenti…"
     )
 
     private val es = mapOf(
@@ -716,7 +748,15 @@ object Lang {
         "crop_title" to "Ajustar la foto", "crop_hint" to "Arrastra para mover; pellizca o usa el control deslizante para ampliar",
         "generic_error" to "Algo salió mal — inténtalo de nuevo",
         "phone_private_note" to "Tu número de teléfono nunca se muestra a nadie — solo aparece a la otra parte de tu pedido después de que la administración confirme el pago y el pedido sea liberado",
-        "scam_warning" to "⚠️ Advertencia de estafa: no pagues la mercancía por transferencia bancaria al vendedor — es más seguro pagar en efectivo cuando recibas tu mercancía"
+        "scam_warning" to "⚠️ Advertencia de estafa: no pagues la mercancía por transferencia bancaria al vendedor — es más seguro pagar en efectivo cuando recibas tu mercancía",
+        "forgot_admin_pw" to "¿Olvidaste la contraseña de admin?", "admin_recovery_title" to "Recuperación de la contraseña de admin",
+        "admin_recovery_msg" to "Se enviará un código de 6 dígitos al buzón oficial del propietario — introduce el código y la nueva contraseña aquí",
+        "no_password_use_gmail" to "Esta cuenta aún no tiene contraseña — toca «Iniciar sesión con Gmail» para recibir un código de verificación y luego define una contraseña desde Mi cuenta",
+        "resend_code" to "Reenviar código", "resend_wait" to "Espera %1\$d segundos antes de pedir un nuevo código", "code_resent" to "Se envió un nuevo código a tu correo",
+        "qty_exceeds_stock" to "La cantidad solicitada supera el stock disponible (solo %1\$d)", "order_already_exists" to "Ya tienes un pedido en curso para este anuncio — síguelo desde Mi cuenta",
+        "confirm_release_msg" to "¿Confirmar el pago y liberar el pedido «%1\$s»? La liberación abre el contacto entre comprador y vendedor y no se puede deshacer",
+        "confirm_cancel_msg" to "Cancelar este pedido es definitivo y se avisará al comprador y al vendedor. ¿Seguro?",
+        "n_order_deleted" to "La administración eliminó el pedido permanentemente:", "update_checking" to "Comprobando actualizaciones…"
     )
 
     private val pt = mapOf(
@@ -856,7 +896,15 @@ object Lang {
         "crop_title" to "Ajustar a foto", "crop_hint" to "Arraste para mover; belisque ou use o controle deslizante para ampliar",
         "generic_error" to "Algo correu mal — tente novamente",
         "phone_private_note" to "O seu número de telefone nunca é mostrado a ninguém — só aparece à outra parte da sua encomenda depois de a administração confirmar o pagamento e a encomenda ser libertada",
-        "scam_warning" to "⚠️ Aviso de burla: não pague a mercadoria por transferência bancária ao vendedor — é mais seguro pagar em numerário quando receber a sua mercadoria"
+        "scam_warning" to "⚠️ Aviso de burla: não pague a mercadoria por transferência bancária ao vendedor — é mais seguro pagar em numerário quando receber a sua mercadoria",
+        "forgot_admin_pw" to "Esqueceste a palavra-passe de admin?", "admin_recovery_title" to "Recuperação da palavra-passe de admin",
+        "admin_recovery_msg" to "Será enviado um código de 6 dígitos para a caixa oficial do proprietário — introduz o código e a nova palavra-passe aqui",
+        "no_password_use_gmail" to "Esta conta ainda não tem palavra-passe — toca em «Entrar com o Gmail» para receberes um código de verificação e depois define uma palavra-passe em A minha conta",
+        "resend_code" to "Reenviar código", "resend_wait" to "Aguarda %1\$d segundos antes de pedires um novo código", "code_resent" to "Foi enviado um novo código para o teu e-mail",
+        "qty_exceeds_stock" to "A quantidade pedida excede o stock disponível (apenas %1\$d)", "order_already_exists" to "Já tens um pedido em curso para este anúncio — acompanha-o em A minha conta",
+        "confirm_release_msg" to "Confirmar o pagamento e libertar o pedido «%1\$s»? A libertação abre o contacto entre comprador e vendedor e não pode ser anulada",
+        "confirm_cancel_msg" to "Cancelar este pedido é definitivo e o comprador e o vendedor serão avisados. Tens a certeza?",
+        "n_order_deleted" to "A administração eliminou o pedido permanentemente:", "update_checking" to "A verificar atualizações…"
     )
 
     private val de = mapOf(
@@ -996,7 +1044,15 @@ object Lang {
         "crop_title" to "Foto anpassen", "crop_hint" to "Ziehen zum Verschieben; mit zwei Fingern oder dem Regler zoomen",
         "generic_error" to "Etwas ist schiefgelaufen — versuchen Sie es erneut",
         "phone_private_note" to "Ihre Telefonnummer wird niemandem gezeigt — sie erscheint der anderen Partei Ihrer Bestellung erst, nachdem die Verwaltung die Zahlung bestätigt hat und die Bestellung freigegeben wurde",
-        "scam_warning" to "⚠️ Betrugswarnung: Zahlen Sie die Ware nicht per Banküberweisung an den Verkäufer — es ist sicherer, bar zu zahlen, wenn Sie Ihre Ware erhalten"
+        "scam_warning" to "⚠️ Betrugswarnung: Zahlen Sie die Ware nicht per Banküberweisung an den Verkäufer — es ist sicherer, bar zu zahlen, wenn Sie Ihre Ware erhalten",
+        "forgot_admin_pw" to "Admin-Passwort vergessen?", "admin_recovery_title" to "Admin-Passwort wiederherstellen",
+        "admin_recovery_msg" to "Ein 6-stelliger Code wird an das offizielle Postfach des Inhabers gesendet — Code und neues Passwort hier eingeben",
+        "no_password_use_gmail" to "Dieses Konto hat noch kein Passwort — tippe auf „Mit Gmail anmelden“, um einen Bestätigungscode zu erhalten, und lege danach unter Mein Konto ein Passwort fest",
+        "resend_code" to "Code erneut senden", "resend_wait" to "Warte %1\$d Sekunden, bevor du einen neuen Code anforderst", "code_resent" to "Ein neuer Code wurde an deine E-Mail gesendet",
+        "qty_exceeds_stock" to "Die gewünschte Menge übersteigt den verfügbaren Bestand (nur %1\$d)", "order_already_exists" to "Du hast bereits eine offene Bestellung für dieses Angebot — verfolge sie unter Mein Konto",
+        "confirm_release_msg" to "Zahlung bestätigen und die Bestellung „%1\$s“ freigeben? Die Freigabe öffnet den Kontakt zwischen Käufer und Verkäufer und kann nicht rückgängig gemacht werden",
+        "confirm_cancel_msg" to "Das Stornieren dieser Bestellung ist endgültig; Käufer und Verkäufer werden benachrichtigt. Sicher?",
+        "n_order_deleted" to "Die Verwaltung hat die Bestellung endgültig gelöscht:", "update_checking" to "Suche nach Updates…"
     )
 
     private val nl = mapOf(
@@ -1136,7 +1192,15 @@ object Lang {
         "crop_title" to "Foto aanpassen", "crop_hint" to "Sleep om te verplaatsen; knijp of gebruik de schuifregelaar om te zoomen",
         "generic_error" to "Er ging iets mis — probeer het opnieuw",
         "phone_private_note" to "Je telefoonnummer wordt aan niemand getoond — het verschijnt alleen bij de andere partij van je bestelling nadat de beheerder de betaling heeft bevestigd en de bestelling is vrijgegeven",
-        "scam_warning" to "⚠️ Oplichtingswaarschuwing: betaal de goederen niet per bankoverschrijving aan de verkoper — het is veiliger om contant te betalen wanneer je je goederen ontvangt"
+        "scam_warning" to "⚠️ Oplichtingswaarschuwing: betaal de goederen niet per bankoverschrijving aan de verkoper — het is veiliger om contant te betalen wanneer je je goederen ontvangt",
+        "forgot_admin_pw" to "Adminwachtwoord vergeten?", "admin_recovery_title" to "Adminwachtwoord herstellen",
+        "admin_recovery_msg" to "Er wordt een 6-cijferige code naar de officiële mailbox van de eigenaar gestuurd — voer de code en het nieuwe wachtwoord hier in",
+        "no_password_use_gmail" to "Dit account heeft nog geen wachtwoord — tik op 'Inloggen met Gmail' om een verificatiecode te ontvangen en stel daarna een wachtwoord in via Mijn account",
+        "resend_code" to "Code opnieuw verzenden", "resend_wait" to "Wacht %1\$d seconden voordat je een nieuwe code aanvraagt", "code_resent" to "Er is een nieuwe code naar je e-mail verzonden",
+        "qty_exceeds_stock" to "Het gevraagde aantal overschrijdt de beschikbare voorraad (slechts %1\$d)", "order_already_exists" to "Je hebt al een openstaande bestelling voor deze advertentie — volg deze via Mijn account",
+        "confirm_release_msg" to "Betaling bevestigen en de bestelling '%1\$s' vrijgeven? Vrijgeven opent het contact tussen koper en verkoper en kan niet ongedaan worden gemaakt",
+        "confirm_cancel_msg" to "Het annuleren van deze bestelling is definitief en zowel koper als verkoper worden op de hoogte gebracht. Weet je het zeker?",
+        "n_order_deleted" to "De administratie heeft de bestelling permanent verwijderd:", "update_checking" to "Controleren op updates…"
     )
 
     private val pl = mapOf(
@@ -1276,7 +1340,15 @@ object Lang {
         "crop_title" to "Dostosuj zdjęcie", "crop_hint" to "Przeciągnij, aby przesunąć; uszczypnij lub użyj suwaka, aby powiększyć",
         "generic_error" to "Coś poszło nie tak — spróbuj ponownie",
         "phone_private_note" to "Twój numer telefonu nigdy nikomu nie jest pokazywany — pojawia się drugiej stronie Twojego zamówienia dopiero po potwierdzeniu płatności przez administratora i zwolnieniu zamówienia",
-        "scam_warning" to "⚠️ Ostrzeżenie przed oszustwem: nie płać za towar przelewem bankowym sprzedawcy — bezpieczniej jest zapłacić gotówką przy odbiorze towaru"
+        "scam_warning" to "⚠️ Ostrzeżenie przed oszustwem: nie płać za towar przelewem bankowym sprzedawcy — bezpieczniej jest zapłacić gotówką przy odbiorze towaru",
+        "forgot_admin_pw" to "Zapomniałeś hasła admina?", "admin_recovery_title" to "Odzyskiwanie hasła admina",
+        "admin_recovery_msg" to "6-cyfrowy kod zostanie wysłany na oficjalną skrzynkę właściciela — wpisz kod i nowe hasło tutaj",
+        "no_password_use_gmail" to "To konto nie ma jeszcze hasła — stuknij „Zaloguj się przez Gmail”, aby otrzymać kod weryfikacyjny, a potem ustaw hasło w Moje konto",
+        "resend_code" to "Wyślij kod ponownie", "resend_wait" to "Odczekaj %1\$d s przed poproszeniem o nowy kod", "code_resent" to "Nowy kod został wysłany na Twój e-mail",
+        "qty_exceeds_stock" to "Żądana ilość przekracza dostępny stan (tylko %1\$d)", "order_already_exists" to "Masz już otwarte zamówienie na tę ofertę — śledź je w Moje konto",
+        "confirm_release_msg" to "Potwierdzić płatność i zwolnić zamówienie „%1\$s”? Zwolnienie otwiera kontakt między kupującym a sprzedawcą i nie można go cofnąć",
+        "confirm_cancel_msg" to "Anulowanie tego zamówienia jest ostateczne, a kupujący i sprzedawca zostaną powiadomieni. Na pewno?",
+        "n_order_deleted" to "Administracja trwale usunęła zamówienie:", "update_checking" to "Sprawdzanie aktualizacji…"
     )
 
     private val ro = mapOf(
@@ -1416,7 +1488,15 @@ object Lang {
         "crop_title" to "Ajustează fotografia", "crop_hint" to "Trage pentru a muta; ciupește sau folosește cursorul pentru a mări",
         "generic_error" to "Ceva nu a mers bine — încercați din nou",
         "phone_private_note" to "Numărul tău de telefon nu este arătat nimănui — apare celeilalte părți a comenzii tale doar după ce administratorul confirmă plata și comanda este eliberată",
-        "scam_warning" to "⚠️ Avertisment de fraudă: nu plăti marfa prin transfer bancar către vânzător — este mai sigur să plătești numerar la primirea mărfii"
+        "scam_warning" to "⚠️ Avertisment de fraudă: nu plăti marfa prin transfer bancar către vânzător — este mai sigur să plătești numerar la primirea mărfii",
+        "forgot_admin_pw" to "Ai uitat parola de admin?", "admin_recovery_title" to "Recuperarea parolei de admin",
+        "admin_recovery_msg" to "Un cod din 6 cifre va fi trimis la căsuța oficială a proprietarului — introdu codul și noua parolă aici",
+        "no_password_use_gmail" to "Acest cont nu are încă o parolă — apasă „Conectare cu Gmail” pentru a primi un cod de verificare, apoi setează o parolă din Contul meu",
+        "resend_code" to "Retrimite codul", "resend_wait" to "Așteaptă %1\$d secunde înainte de a cere un cod nou", "code_resent" to "Un cod nou a fost trimis pe e-mailul tău",
+        "qty_exceeds_stock" to "Cantitatea cerută depășește stocul disponibil (doar %1\$d)", "order_already_exists" to "Ai deja o comandă deschisă pentru acest anunț — urmărește-o din Contul meu",
+        "confirm_release_msg" to "Confirmi plata și eliberezi comanda „%1\$s”? Eliberarea deschide contactul dintre cumpărător și vânzător și nu poate fi anulată",
+        "confirm_cancel_msg" to "Anularea acestei comenzi este definitivă, iar cumpărătorul și vânzătorul vor fi notificați. Sigur?",
+        "n_order_deleted" to "Administrația a șters definitiv comanda:", "update_checking" to "Se verifică actualizările…"
     )
 
     private val maps = mapOf(

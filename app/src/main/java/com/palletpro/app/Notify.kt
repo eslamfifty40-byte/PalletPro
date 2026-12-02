@@ -50,12 +50,18 @@ object Notify {
      * app; MainActivity then shows the update dialog straight away from
      * the remembered [Store.pendingUpdateVersion]. Posted once per
      * version by [UpdateChecker.runBackgroundCheck].
+     *
+     * Returns TRUE only when the notification was actually posted
+     * (v1.0.17, audit fix #14): when the POST_NOTIFICATIONS permission
+     * is missing the post is skipped and the caller must NOT mark the
+     * version as notified, so it can still be announced later once the
+     * permission is granted.
      */
-    fun postUpdate(ctx: Context, version: String) {
+    fun postUpdate(ctx: Context, version: String): Boolean {
         ensureChannel(ctx)
         if (Build.VERSION.SDK_INT >= 33 &&
             ctx.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-        ) return
+        ) return false
         val intent = Intent(ctx, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
             putExtra(UpdateChecker.EXTRA_OPEN_UPDATE, version)
@@ -76,7 +82,8 @@ object Notify {
             .setContentIntent(pi)
             .setAutoCancel(true)
             .build()
-        ctx.getSystemService(NotificationManager::class.java)
-            ?.notify(UPDATE_NOTIF_ID, n)
+        val nm = ctx.getSystemService(NotificationManager::class.java) ?: return false
+        nm.notify(UPDATE_NOTIF_ID, n)
+        return true
     }
 }

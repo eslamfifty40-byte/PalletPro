@@ -137,33 +137,54 @@ class MainActivity : AppCompatActivity() {
     }
 
     // --- payment-proof photo state (buyer submits a transfer screenshot) ---
-    private var proofImageRef: String = ""
-    private var proofPreview: ImageView? = null
-    private var proofPhotoStatus: TextView? = null
-    private var proofRemoveBtn: Button? = null
-    private var proofCameraFile: File? = null
-
-    private fun applyProofPhoto(ref: String) {
-        if (proofImageRef != ref) deleteCropTemp(proofImageRef)
-        proofImageRef = ref
-        proofPreview?.let { it.visibility = View.VISIBLE; loadInto(it, ref) }
-        proofPhotoStatus?.text = Lang.t("photo_ok")
-        proofRemoveBtn?.visibility = View.VISIBLE
+    // PER-ORDER state (v1.0.17, audit fix #5): the proof form lives
+    // inside each order card, and several PAYMENT_REQUESTED cards can
+    // be on screen at the same time. The old code kept ONE global
+    // ref/preview/remove-button for all of them: the preview and the
+    // remove button bound to the last-built card, and ANY order's
+    // submit used the single shared ref — a screenshot could be
+    // attached to, or submitted against, the WRONG order. Now every
+    // order id owns its state, and the shared camera/file launchers
+    // route their result by [proofPickingOrderId], set at the moment
+    // that order's picker opens.
+    private class ProofState {
+        var ref: String = ""
+        var preview: ImageView? = null
+        var status: TextView? = null
+        var removeBtn: Button? = null
     }
 
-    /** «✕ حذف الصورة» on the payment-proof picker: clears the attached
-     *  screenshot (temp crop deleted, preview hidden again). */
-    private fun clearProofPhoto() {
-        deleteCropTemp(proofImageRef)
-        proofImageRef = ""
-        proofPreview?.visibility = View.GONE
-        proofPhotoStatus?.text = ""
-        proofRemoveBtn?.visibility = View.GONE
+    private val proofStates = mutableMapOf<String, ProofState>()
+    private var proofPickingOrderId: String? = null
+    private var proofCameraFile: File? = null
+
+    private fun proofState(orderId: String): ProofState =
+        proofStates.getOrPut(orderId) { ProofState() }
+
+    private fun applyProofPhoto(orderId: String, ref: String) {
+        val st = proofState(orderId)
+        if (st.ref != ref) deleteCropTemp(st.ref)
+        st.ref = ref
+        st.preview?.let { it.visibility = View.VISIBLE; loadInto(it, ref) }
+        st.status?.text = Lang.t("photo_ok")
+        st.removeBtn?.visibility = View.VISIBLE
+    }
+
+    /** «✕ حذف الصورة» on a payment-proof picker: clears THAT order's
+     *  attached screenshot only (temp crop deleted, preview hidden). */
+    private fun clearProofPhoto(orderId: String) {
+        val st = proofState(orderId)
+        deleteCropTemp(st.ref)
+        st.ref = ""
+        st.preview?.visibility = View.GONE
+        st.status?.text = ""
+        st.removeBtn?.visibility = View.GONE
     }
 
     private val proofCameraLauncher = registerForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
         if (ok && proofCameraFile != null) {
-            routePhotoToCrop("file:" + proofCameraFile!!.absolutePath, 900) { applyProofPhoto(it) }
+            val oid = proofPickingOrderId ?: return@registerForActivityResult
+            routePhotoToCrop("file:" + proofCameraFile!!.absolutePath, 900) { applyProofPhoto(oid, it) }
         }
     }
 
@@ -172,35 +193,47 @@ class MainActivity : AppCompatActivity() {
             try {
                 contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
             } catch (e: Exception) { /* read permission may still work for session */ }
-            routePhotoToCrop(uri.toString(), 900) { applyProofPhoto(it) }
+            val oid = proofPickingOrderId ?: return@registerForActivityResult
+            routePhotoToCrop(uri.toString(), 900) { applyProofPhoto(oid, it) }
         }
     }
 
-    /** Photo picker for the payment-proof form: preview hidden until a
-     *  photo is chosen, then the big stacked source buttons. */
-    private fun proofPhotoRow(): View {
-        proofImageRef = ""
+    /** Photo picker for ONE order's payment-proof form: preview hidden
+     *  until a photo is chosen for THIS order, then the big stacked
+     *  source buttons. The order's chosen ref survives view rebuilds
+     *  (it lives in [proofStates], not in the views). */
+    private fun proofPhotoRow(orderId: String): View {
+        val st = proofState(orderId)
         val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        proofPreview = ImageView(this).apply {
+        val preview = ImageView(this).apply {
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(220))
             setBackgroundColor(Color.parseColor("#E8DCC3"))
             scaleType = ImageView.ScaleType.CENTER_CROP
-            visibility = View.GONE
+            visibility = if (st.ref.isNotEmpty()) View.VISIBLE else View.GONE
         }
-        makeSquare(proofPreview!!)
-        box.addView(proofPreview)
-        proofRemoveBtn = removePhotoBtn { clearProofPhoto() }
-        box.addView(proofRemoveBtn)
-        proofPhotoStatus = tv("", 13f)
-        box.addView(proofPhotoStatus)
+        makeSquare(preview)
+        if (st.ref.isNotEmpty()) loadInto(preview, st.ref)
+        st.preview = preview
+        box.addView(preview)
+        val rm = removePhotoBtn { clearProofPhoto(orderId) }
+        rm.visibility = if (st.ref.isNotEmpty()) View.VISIBLE else View.GONE
+        st.removeBtn = rm
+        box.addView(rm)
+        val status = tv(if (st.ref.isNotEmpty()) Lang.t("photo_ok") else "", 13f)
+        st.status = status
+        box.addView(status)
         box.addView(bigPhotoButtons(
             onCamera = {
+                proofPickingOrderId = orderId
                 val dir = File(cacheDir, "camera").apply { mkdirs() }
                 proofCameraFile = File(dir, "proof_${System.currentTimeMillis()}.jpg")
                 val uri = FileProvider.getUriForFile(this, "$packageName.fileprovider", proofCameraFile!!)
                 proofCameraLauncher.launch(uri)
             },
-            onFiles = { proofDocLauncher.launch(arrayOf("image/*")) }
+            onFiles = {
+                proofPickingOrderId = orderId
+                proofDocLauncher.launch(arrayOf("image/*"))
+            }
         ))
         return box
     }
@@ -1339,6 +1372,13 @@ class MainActivity : AppCompatActivity() {
         if (Store.isAdminEmail(me)) {
             if (Store.sessionRole != "admin") Store.sessionRole = "admin"
         } else if (Store.sessionRole == "admin") {
+            // Demotion (v1.0.17, audit fix #15): fall back to the
+            // account's OWN stored role. Role-less records (created by
+            // saveProfile for account-less sessions) have none — the
+            // session role then stays null, and accountView presents
+            // the one-time role choice instead of the old dead end: a
+            // header that merely SAID «choose role» with no way to
+            // choose until sign-out/in.
             Store.sessionRole = Store.findUser(me)?.optString("role")
                 ?.takeIf { it == "trader" || it == "buyer" }
         }
@@ -1880,8 +1920,14 @@ class MainActivity : AppCompatActivity() {
             c.addView(tv(Lang.t("held_msg"), 13f))
             val confirm = goldBtn(Lang.t("confirm_order"))
             confirm.setOnClickListener {
+                // Double-tap guard (v1.0.17, audit fix #9): the button
+                // disables on the first tap; every validation return
+                // below re-enables it. A second tap can no longer slip
+                // a duplicate order in before the screen rebuilds.
+                if (!confirm.isEnabled) return@setOnClickListener
+                confirm.isEnabled = false
                 val q = qtyInput.text.toString().toIntOrNull() ?: 0
-                if (q <= 0) return@setOnClickListener
+                if (q <= 0) { confirm.isEnabled = true; return@setOnClickListener }
                 val buyerName = nameIn.text.toString().trim()
                 val buyerPhone = phoneIn.text.toString().trim()
                 val buyerAddress = addressIn.text.toString().trim()
@@ -1889,10 +1935,46 @@ class MainActivity : AppCompatActivity() {
                 if (buyerName.isEmpty() || buyerPhone.isEmpty() || (ship && buyerAddress.isEmpty())) {
                     toast(Lang.t("field_name") + " / " + Lang.t("field_phone") +
                         (if (ship) " / " + Lang.t("field_address") else ""))
+                    confirm.isEnabled = true
                     return@setOnClickListener
                 }
-                val unit = priceForQty(l, q)
+                // STOCK GUARD (v1.0.17, audit fix #8): re-read the
+                // listing NOW — its stock may have changed since this
+                // screen opened — and refuse more than is available.
+                // (There was no guard at all: any quantity could be
+                // ordered, and the same stock sold repeatedly.)
+                val fresh = Store.find("listings", l.optString("id"))
+                if (fresh == null) { confirm.isEnabled = true; return@setOnClickListener }
+                val available = fresh.optInt("qty")
+                if (q > available) {
+                    toast(String.format(Lang.t("qty_exceeds_stock"), available))
+                    confirm.isEnabled = true
+                    return@setOnClickListener
+                }
+                // DUPLICATE GUARD (v1.0.17, audit fix #9): one open
+                // order per buyer + listing — a second one is refused
+                // with a clear message instead of silently creating a
+                // second commission demand for the same deal.
+                val duplicate = Store.all("orders").any {
+                    it.optString("buyerEmail") == me &&
+                        it.optString("listingId") == l.optString("id") &&
+                        it.optString("status") in listOf(
+                            "PENDING_ADMIN", "PAYMENT_REQUESTED", "PROOF_SUBMITTED", "HELD", "AWAITING")
+                }
+                if (duplicate) {
+                    toast(Lang.t("order_already_exists"))
+                    confirm.isEnabled = true
+                    return@setOnClickListener
+                }
+                val unit = priceForQty(fresh, q)
                 val total = unit * q
+                // RESERVE the stock at creation (fix #8): the listing's
+                // available quantity drops by the ordered amount now,
+                // and is restored if the order is cancelled or deleted
+                // before release (see restoreOrderStock).
+                Store.update("listings", fresh.optString("id")) {
+                    it.put("qty", available - q)
+                }
                 // NEW FLOW: the order goes to the ADMIN FIRST (PENDING_ADMIN)
                 // — invisible to the seller until the admin accepts it, the
                 // buyer pays the commission and the admin accepts the proof.
@@ -1900,10 +1982,11 @@ class MainActivity : AppCompatActivity() {
                     .put("buyerEmail", me).put("buyerName", buyerName)
                     .put("buyerPhone", buyerPhone).put("buyerAddress", buyerAddress)
                     .put("deliveryMethod", if (ship) "ship" else "pickup")
-                    .put("sellerEmail", l.optString("sellerEmail")).put("sellerName", l.optString("sellerName"))
-                    .put("listingId", l.optString("id")).put("title", l.optString("title"))
+                    .put("sellerEmail", fresh.optString("sellerEmail")).put("sellerName", fresh.optString("sellerName"))
+                    .put("listingId", fresh.optString("id")).put("title", fresh.optString("title"))
                     .put("qty", q).put("unitPrice", unit).put("total", total)
                     .put("commission", total * ApiConfig.COMMISSION_RATE)
+                    .put("stockReserved", true)
                     .put("status", "PENDING_ADMIN"))
                 Store.notify("ADMIN", Lang.t("n_admin_new_order") + " " + l.optString("title"))
                 // Owner email (amounts allowed — owner only): new order pending admin.
@@ -2173,6 +2256,25 @@ class MainActivity : AppCompatActivity() {
                 if (deal == null) {
                     val acc = goldBtn(Lang.t("accept_offer"))
                     acc.setOnClickListener {
+                        // Double-tap + state re-check (v1.0.17, audit
+                        // fix #9): disable on the first tap, then verify
+                        // no order for this offer appeared meanwhile —
+                        // a duplicate would mean two commission demands
+                        // for one deal. (No listing stock is involved
+                        // on the offer path — the offerer supplies the
+                        // quantity — so fix #8's guard lives on the
+                        // listing-order path only.)
+                        if (!acc.isEnabled) return@setOnClickListener
+                        acc.isEnabled = false
+                        val existing = Store.all("orders").firstOrNull {
+                            it.optString("offerId") == of.optString("id") &&
+                                it.optString("status") != "CANCELLED"
+                        }
+                        if (existing != null) {
+                            toast(Lang.t("order_already_exists"))
+                            showTab("account")
+                            return@setOnClickListener
+                        }
                         val total = of.optDouble("price") * of.optInt("qty")
                         // Same rule as listing orders: the deal goes to the
                         // ADMIN FIRST (PENDING_ADMIN) before anything else.
@@ -2282,6 +2384,45 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    /**
+     * RESEND CODE (v1.0.17, audit fix #11): every verify screen (sign-up,
+     * password reset, Gmail sign-in) gets a «إعادة إرسال الكود» button.
+     * Before this, an SMTP failure stranded the user on a code-entry
+     * screen for a code that never arrived, with no way to ask for
+     * another one. Resending generates a NEW code — the previous code
+     * stops matching immediately — restarts the 10-minute expiry and
+     * resets the attempt counter for the NEW code only. A 60-second
+     * cooldown from the stored sentAt gates repeated resends (tapping
+     * early reports the remaining wait instead of sending).
+     */
+    private fun resendPendingCode() {
+        val p = pendingObj() ?: return
+        val sentAt = p.optLong("sentAt")
+        val remainMs = 60_000L - (System.currentTimeMillis() - sentAt)
+        if (sentAt > 0 && remainMs > 0) {
+            toast(String.format(Lang.t("resend_wait"), (remainMs / 1000) + 1))
+            return
+        }
+        if (!requireMailConfigured()) return
+        val email = p.optString("email")
+        if (email.isEmpty()) return
+        val code = (100000..999999).random().toString()
+        p.put("code", code)
+        p.put("expiresAt", System.currentTimeMillis() + 10 * 60 * 1000L)
+        p.put("attempts", 0)
+        p.put("sentAt", System.currentTimeMillis())
+        Store.pendingJson = p.toString()
+        sendCodeOrReport(email, code)
+        toast(Lang.t("code_resent"))
+    }
+
+    /** The «إعادة إرسال الكود» button shared by the verify screens. */
+    private fun resendCodeBtn(): Button {
+        val b = darkBtn(Lang.t("resend_code"))
+        b.setOnClickListener { resendPendingCode() }
+        return b
+    }
+
     private fun signupCard(): View {
         val c = card()
         c.addView(tv(Lang.t("signup_title"), 17f, true))
@@ -2318,7 +2459,7 @@ class MainActivity : AppCompatActivity() {
                 .put("role", if (roleGroup.checkedRadioButtonId == rbT.id) "trader" else "buyer")
                 .put("pwHash", saltedHash(pw)).put("code", code)
                 .put("expiresAt", System.currentTimeMillis() + 10 * 60 * 1000L)
-                .put("attempts", 0).toString()
+                .put("attempts", 0).put("sentAt", System.currentTimeMillis()).toString()
             sendCodeOrReport(email, code)
             showRaw(verifyView())
         }
@@ -2357,6 +2498,7 @@ class MainActivity : AppCompatActivity() {
             showTab("account")
         }
         c.addView(btn)
+        c.addView(resendCodeBtn())
         col.addView(c)
         return scrollOf(col)
     }
@@ -2380,7 +2522,7 @@ class MainActivity : AppCompatActivity() {
             Store.pendingJson = JSONObject()
                 .put("kind", "reset").put("email", email).put("code", code)
                 .put("expiresAt", System.currentTimeMillis() + 10 * 60 * 1000L)
-                .put("attempts", 0).toString()
+                .put("attempts", 0).put("sentAt", System.currentTimeMillis()).toString()
             sendCodeOrReport(email, code)
             showRaw(resetView()) { showRaw(forgotView(), "account") }
         }
@@ -2426,6 +2568,7 @@ class MainActivity : AppCompatActivity() {
             showTab("account")
         }
         c.addView(btn)
+        c.addView(resendCodeBtn())
         col.addView(c)
         return scrollOf(col)
     }
@@ -2449,10 +2592,10 @@ class MainActivity : AppCompatActivity() {
             toast(Lang.t("invalid_gmail")); return
         }
         if (email == ApiConfig.OWNER_NOTIFICATION_EMAIL) {
-            // verifyAdminPassword (not the plain check): it also performs
-            // the owner-directed migration — an install still holding an
-            // OLD version's admin hash is migrated when the owner signs in
-            // with his current official password.
+            // The admin password is verified against the stored hash
+            // ONLY (v1.0.17, audit fix #1 — the old constant-acceptance
+            // migration is gone). A forgotten admin password is
+            // recovered by emailed code from the admin unlock screen.
             if (!Store.verifyAdminPassword(pw)) {
                 toast(Lang.t("invalid_admin_pw")); return
             }
@@ -2469,13 +2612,24 @@ class MainActivity : AppCompatActivity() {
             toast(Lang.t("account_not_found")); return
         }
         val stored = user.optString("pwHash")
-        if (stored.isNotEmpty() && !verifyPasswordHash(pw, stored)) {
+        // NO EMPTY-HASH BYPASS (v1.0.17, audit fix #2): an account with
+        // NO password yet (e.g. registered through the Gmail code flow)
+        // can NEVER be signed into — let alone claimed — from this form:
+        // whatever password was typed used to BECOME the account's
+        // password, so anyone who knew the email took the account over
+        // (a listed co-admin email meant a full admin session). The
+        // form now refuses and points to the Gmail code flow, where the
+        // mailbox owner proves ownership and can then set a password
+        // from the Account tab (showChangePasswordDialog).
+        if (stored.isEmpty()) {
+            toast(Lang.t("no_password_use_gmail")); return
+        }
+        if (!verifyPasswordHash(pw, stored)) {
             toast(Lang.t("invalid_password")); return
         }
-        // Legacy account without a password yet: claim it with this one.
         // (v1.0.7: user passwords are stored SALTED — a legacy unsalted
         // SHA-256 hash is upgraded to the salted format on this sign-in.)
-        if (stored.isEmpty() || !stored.contains(":")) {
+        if (!stored.contains(":")) {
             Store.setUserPassword(email, saltedHash(pw))
         }
         Store.sessionEmail = email
@@ -2657,7 +2811,7 @@ class MainActivity : AppCompatActivity() {
         Store.pendingJson = JSONObject()
             .put("kind", "gmail").put("email", email).put("code", code)
             .put("expiresAt", System.currentTimeMillis() + 10 * 60 * 1000L)
-            .put("attempts", 0).toString()
+            .put("attempts", 0).put("sentAt", System.currentTimeMillis()).toString()
         sendCodeOrReport(email, code)
         showRaw(gmailVerifyView())
     }
@@ -2669,9 +2823,9 @@ class MainActivity : AppCompatActivity() {
      * admin's email, ONE password field (with the standard eye toggle)
      * and a gold «دخول الأدمن» button; a correct password opens the
      * admin session + panel. The credential differs by design:
-     *  - PRIMARY: the admin password (Store.verifyAdminPassword — the
-     *    same check, incl. the owner-directed hash migration, as the
-     *    top sign-in form).
+     *  - PRIMARY: the admin password (Store.verifyAdminPassword —
+     *    stored-hash check only since v1.0.17; a forgotten password is
+     *    recovered by the emailed-code flow linked from this screen).
      *  - CO-ADMIN: his OWN account password — never the main admin
      *    password (the owner's hard rule: the main password stays the
      *    owner's alone). A legacy unsalted hash is upgraded on success,
@@ -2727,11 +2881,129 @@ class MainActivity : AppCompatActivity() {
             showTab("account")
         }
         c.addView(btn)
+        if (isPrimary) {
+            // PRIMARY-only recovery (v1.0.17, audit fix #1): a 6-digit
+            // code goes to the OWNER mailbox and lets him set a NEW
+            // admin password — the safe replacement for the removed
+            // hardcoded-constant backdoor. Co-admins never get this:
+            // admin-password recovery is the owner's alone.
+            val forgotAdmin = darkBtn(Lang.t("forgot_admin_pw"))
+            forgotAdmin.setOnClickListener { startAdminRecovery() }
+            c.addView(forgotAdmin)
+        }
         if (!isPrimary) {
             val codeBtn = darkBtn(Lang.t("admin_unlock_code_btn"))
             codeBtn.setOnClickListener { beginGmailCodeFlow(email) }
             c.addView(codeBtn)
         }
+        col.addView(c)
+        return scrollOf(col)
+    }
+
+    /** Validates a code against the pending ADMIN-recovery flow
+     *  (expiry + 5 attempts — the same rules as checkPendingCode). */
+    private fun checkAdminRecoveryCode(entered: String): Boolean {
+        val p = try {
+            Store.adminRecoveryJson?.let { JSONObject(it) }
+        } catch (e: Exception) { null } ?: return false
+        if (System.currentTimeMillis() > p.optLong("expiresAt")) {
+            Store.adminRecoveryJson = null; return false
+        }
+        val attempts = p.optInt("attempts")
+        if (attempts >= 5) {
+            Store.adminRecoveryJson = null; return false
+        }
+        if (entered != p.optString("code")) {
+            p.put("attempts", attempts + 1)
+            Store.adminRecoveryJson = p.toString()
+            return false
+        }
+        return true
+    }
+
+    /** Starts the PRIMARY admin's password recovery: a fresh 6-digit
+     *  code is emailed to the OWNER mailbox
+     *  (ApiConfig.OWNER_NOTIFICATION_EMAIL) and the recovery view
+     *  opens. Mail must be configured — otherwise the flow refuses
+     *  honestly, exactly like the user code flows. */
+    private fun startAdminRecovery() {
+        if (!requireMailConfigured()) return
+        val code = (100000..999999).random().toString()
+        Store.adminRecoveryJson = JSONObject()
+            .put("code", code)
+            .put("expiresAt", System.currentTimeMillis() + 10 * 60 * 1000L)
+            .put("attempts", 0).put("sentAt", System.currentTimeMillis()).toString()
+        sendCodeOrReport(ApiConfig.OWNER_NOTIFICATION_EMAIL, code)
+        showRaw(adminRecoveryView())
+    }
+
+    /** Resend for the admin-recovery code: 60-second cooldown, and the
+     *  NEW code invalidates the previous one (same rules as the user
+     *  flows' resend — v1.0.17, audit fix #11). */
+    private fun resendAdminRecoveryCode() {
+        val p = try {
+            Store.adminRecoveryJson?.let { JSONObject(it) }
+        } catch (e: Exception) { null } ?: return
+        val sentAt = p.optLong("sentAt")
+        val remainMs = 60_000L - (System.currentTimeMillis() - sentAt)
+        if (sentAt > 0 && remainMs > 0) {
+            toast(String.format(Lang.t("resend_wait"), (remainMs / 1000) + 1))
+            return
+        }
+        if (!requireMailConfigured()) return
+        val code = (100000..999999).random().toString()
+        p.put("code", code)
+        p.put("expiresAt", System.currentTimeMillis() + 10 * 60 * 1000L)
+        p.put("attempts", 0)
+        p.put("sentAt", System.currentTimeMillis())
+        Store.adminRecoveryJson = p.toString()
+        sendCodeOrReport(ApiConfig.OWNER_NOTIFICATION_EMAIL, code)
+        toast(Lang.t("code_resent"))
+    }
+
+    /**
+     * ADMIN PASSWORD RECOVERY (v1.0.17, audit fix #1): the PRIMARY
+     * admin — and only him — sets a NEW admin password after entering
+     * the 6-digit code emailed to the owner mailbox. This is the safe
+     * replacement for the removed hardcoded-constant backdoor: no
+     * constant opens the admin anymore, and co-admins never see this
+     * flow (their unlock screen offers their own account password /
+     * Gmail code instead).
+     */
+    private fun adminRecoveryView(): View {
+        val col = column()
+        val back = darkBtn("← " + Lang.t("tab_account")); back.setOnClickListener { showTab("account") }
+        col.addView(back)
+        val c = card()
+        c.addView(tv(Lang.t("admin_recovery_title"), 18f, true))
+        c.addView(tv(ApiConfig.OWNER_NOTIFICATION_EMAIL, 14f, true, Color.parseColor("#8A6800")))
+        c.addView(tv(Lang.t("admin_recovery_msg"), 13f))
+        val codeIn = input(Lang.t("field_code"), numeric = true); c.addView(codeIn)
+        val newPwIn = input(Lang.t("field_new_pw")).apply {
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or
+                android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+        }
+        c.addView(passwordRow(newPwIn))
+        val btn = goldBtn(Lang.t("btn_reset"))
+        btn.setOnClickListener {
+            val np = newPwIn.text.toString()
+            if (np.length < 6) return@setOnClickListener
+            if (!checkAdminRecoveryCode(codeIn.text.toString().trim())) {
+                toast(Lang.t("code_wrong")); return@setOnClickListener
+            }
+            Store.adminPwHash = saltedHash(np)
+            Store.adminRecoveryJson = null
+            Store.sessionEmail = ApiConfig.OWNER_NOTIFICATION_EMAIL
+            Store.sessionName = Lang.t("founder_name")
+            Store.sessionRole = "admin"
+            Store.rememberAccount(ApiConfig.OWNER_NOTIFICATION_EMAIL)
+            toast(Lang.t("pw_changed"))
+            showTab("account")
+        }
+        c.addView(btn)
+        val resend = darkBtn(Lang.t("resend_code"))
+        resend.setOnClickListener { resendAdminRecoveryCode() }
+        c.addView(resend)
         col.addView(c)
         return scrollOf(col)
     }
@@ -2782,6 +3054,7 @@ class MainActivity : AppCompatActivity() {
             }
         }
         c.addView(btn)
+        c.addView(resendCodeBtn())
         col.addView(c)
         return scrollOf(col)
     }
@@ -3088,6 +3361,16 @@ class MainActivity : AppCompatActivity() {
         // panel always agree. (Also runs in showTab before every render.)
         reconcileAdminSessionRole()
 
+        // ROLE-LESS EXISTING ACCOUNT (v1.0.17, audit fix #15): a signed-in
+        // non-admin session with NO role (e.g. a demoted co-admin whose
+        // record never carried one) gets the one-time role choice HERE —
+        // never the dead header-only state the audit found. Picking a
+        // role persists it on the account (applyRole), so this shows
+        // exactly once.
+        if (Store.sessionRole == null && !isAdminSession()) {
+            return roleChoiceView()
+        }
+
         // PROFILE CARD (v1.0.11 — owner's layout): the photo ALONE,
         // CENTERED, SQUARE and LARGE; directly under it the NAME
         // (registration/profile name), under that the EMAIL, under
@@ -3149,9 +3432,14 @@ class MainActivity : AppCompatActivity() {
         // incoming count rows; tapping a row opens the full list.
         col.addView(ordersStatsBlock(me))
 
-        // OWNER ONLY: collected-commission totals are visible exclusively to
-        // the owner account (Ahmed Hamdan) — hidden from traders and buyers.
-        if (me == ApiConfig.OWNER_EMAIL || Store.sessionRole == "admin") {
+        // PRIMARY ADMIN ONLY (v1.0.17, audit fix #3): app-wide
+        // collected-commission totals are visible exclusively to the
+        // primary admin session (the owner mailbox). The old gate —
+        // the seeded seller's email OR any admin role — leaked the
+        // totals to the seeded seller (a plain trader) and to every
+        // co-admin; both are now excluded, here and in the panel's
+        // profits block alike.
+        if (isPrimaryAdminSession()) {
             val releasedOrders = Store.all("orders").filter { it.optString("status") == "RELEASED" }
             val collected = releasedOrders.sumOf { it.optDouble("commission") }
             val ownerCard = card()
@@ -3554,16 +3842,22 @@ class MainActivity : AppCompatActivity() {
                 c.addView(payerIn)
                 val fromIn = input(Lang.t("proof_from")); c.addView(fromIn)
                 c.addView(tv(Lang.t("proof_photo"), 13f, true))
-                c.addView(proofPhotoRow())
+                // Per-order proof state (v1.0.17, audit fix #5): this
+                // card's screenshot lives under THIS order's id only.
+                val orderId = o.optString("id")
+                c.addView(proofPhotoRow(orderId))
                 val submit = goldBtn(Lang.t("btn_submit_proof"))
                 submit.setOnClickListener {
                     val txn = txnIn.text.toString().trim()
                     val payer = payerIn.text.toString().trim()
                     val from = fromIn.text.toString().trim()
-                    if (txn.isEmpty() || payer.isEmpty() || proofImageRef.isEmpty()) {
+                    val shot = proofState(orderId).ref
+                    if (txn.isEmpty() || payer.isEmpty() || shot.isEmpty()) {
                         toast(Lang.t("proof_required")); return@setOnClickListener
                     }
-                    val shot = proofImageRef
+                    // The screenshot is now the ORDER's proof image:
+                    // drop the picker state WITHOUT deleting the file.
+                    proofStates.remove(orderId)
                     Store.update("orders", o.optString("id")) {
                         it.put("status", "PROOF_SUBMITTED")
                         it.put("proofTxn", txn).put("proofPayer", payer)
@@ -3940,22 +4234,30 @@ class MainActivity : AppCompatActivity() {
             col.addView(tv(Lang.t("admin_mailbox") + " " + ApiConfig.OWNER_NOTIFICATION_EMAIL, 12f))
         }
 
-        // --- PROFITS (admin only): collected commissions from completed deals ---
-        val allOrdersForProfit = Store.all("orders")
-        val releasedForProfit = allOrdersForProfit.filter { it.optString("status") == "RELEASED" }
-        val pendingForProfit = allOrdersForProfit.filter {
-            it.optString("status") in listOf("PENDING_ADMIN", "PAYMENT_REQUESTED", "PROOF_SUBMITTED", "HELD", "AWAITING")
+        // --- PROFITS — PRIMARY ADMIN ONLY (v1.0.17, audit fix #3):
+        // app-wide commission totals belong to the owner alone. The
+        // block used to render for ANY admin session, so every
+        // co-admin saw the platform's total earnings; it is now gated
+        // on the primary session exactly like the Account owner card.
+        // (Co-admins keep every OPERATIONAL power — deals, content,
+        // payment methods, prices — just never the owner's totals.) ---
+        if (isPrimaryAdminSession()) {
+            val allOrdersForProfit = Store.all("orders")
+            val releasedForProfit = allOrdersForProfit.filter { it.optString("status") == "RELEASED" }
+            val pendingForProfit = allOrdersForProfit.filter {
+                it.optString("status") in listOf("PENDING_ADMIN", "PAYMENT_REQUESTED", "PROOF_SUBMITTED", "HELD", "AWAITING")
+            }
+            val profits = card()
+            profits.addView(tv(Lang.t("profits_title"), 16f, true, Color.parseColor("#8A6800")))
+            profits.addView(tv(
+                Lang.t("owner_collected") + " " + money(releasedForProfit.sumOf { it.optDouble("commission") }),
+                15f, true))
+            profits.addView(tv(Lang.t("owner_deals") + " " + releasedForProfit.size, 13f))
+            profits.addView(tv(
+                Lang.t("profit_pending") + " " + money(pendingForProfit.sumOf { it.optDouble("commission") }),
+                13f))
+            col.addView(profits)
         }
-        val profits = card()
-        profits.addView(tv(Lang.t("profits_title"), 16f, true, Color.parseColor("#8A6800")))
-        profits.addView(tv(
-            Lang.t("owner_collected") + " " + money(releasedForProfit.sumOf { it.optDouble("commission") }),
-            15f, true))
-        profits.addView(tv(Lang.t("owner_deals") + " " + releasedForProfit.size, 13f))
-        profits.addView(tv(
-            Lang.t("profit_pending") + " " + money(pendingForProfit.sumOf { it.optDouble("commission") }),
-            13f))
-        col.addView(profits)
 
         // --- CHANGE ADMIN PASSWORD — prominent section at the TOP of the
         // panel (first thing after the profits summary, impossible to miss):
@@ -4350,6 +4652,27 @@ class MainActivity : AppCompatActivity() {
         return col
     }
 
+    /**
+     * Returns an order's RESERVED stock to its listing (v1.0.17, audit
+     * fix #8): listing orders reserve (decrement) the listing quantity
+     * at creation; when such an order is cancelled or permanently
+     * deleted BEFORE release, the quantity goes back. A RELEASED order
+     * keeps the stock consumed (the goods were sold). The flag is
+     * cleared on the order itself, so deleting a CANCELLED order later
+     * can never restore the same stock twice.
+     */
+    private fun restoreOrderStock(o: JSONObject) {
+        if (!o.optBoolean("stockReserved")) return
+        val listingId = o.optString("listingId")
+        if (listingId.isEmpty()) return
+        if (Store.find("listings", listingId) != null) {
+            Store.update("listings", listingId) {
+                it.put("qty", it.optInt("qty") + o.optInt("qty"))
+            }
+        }
+        Store.update("orders", o.optString("id")) { it.put("stockReserved", false) }
+    }
+
     private fun adminOrderCard(o: JSONObject): View {
         // Admin-only card (buyer/seller emails + commission): never built
         // for a non-admin session.
@@ -4382,11 +4705,29 @@ class MainActivity : AppCompatActivity() {
         fun cancelBtn(): Button {
             val b = darkBtn(Lang.t("btn_cancel_order"))
             b.setOnClickListener {
-                Store.update("orders", o.optString("id")) { it.put("status", "CANCELLED") }
-                Store.notify(o.optString("buyerEmail"),
-                    Lang.t("n_order_cancelled") + " " + o.optString("title"))
-                toast(Lang.t("order_cancelled_msg"))
-                showTab("account")
+                // CONFIRMATION FIRST (v1.0.17, audit fix #7): cancelling
+                // used to fire on a single tap — irreversible, with no
+                // reactivate path — and only the buyer was told. Now a
+                // dialog confirms, the order's reserved stock is
+                // restored (fix #8), and BOTH parties are notified.
+                AlertDialog.Builder(this)
+                    .setTitle(Lang.t("btn_cancel_order"))
+                    .setMessage(Lang.t("confirm_cancel_msg"))
+                    .setPositiveButton(Lang.t("btn_cancel_order")) { _, _ ->
+                        val fresh = Store.find("orders", o.optString("id")) ?: o
+                        if (fresh.optString("status") != "CANCELLED") {
+                            restoreOrderStock(fresh)
+                            Store.update("orders", o.optString("id")) { it.put("status", "CANCELLED") }
+                            Store.notify(o.optString("buyerEmail"),
+                                Lang.t("n_order_cancelled") + " " + o.optString("title"))
+                            Store.notify(o.optString("sellerEmail"),
+                                Lang.t("n_order_cancelled") + " " + o.optString("title"))
+                        }
+                        toast(Lang.t("order_cancelled_msg"))
+                        showTab("account")
+                    }
+                    .setNegativeButton(Lang.t("btn_cancel"), null)
+                    .show()
             }
             return b
         }
@@ -4397,6 +4738,24 @@ class MainActivity : AppCompatActivity() {
                     .setTitle(Lang.t("btn_delete_order"))
                     .setMessage(Lang.t("confirm_delete_order"))
                     .setPositiveButton(Lang.t("btn_delete")) { _, _ ->
+                        // FULL CLEANUP (v1.0.17, audit fix #12): the
+                        // delete used to be silent and left orphans.
+                        // Now BOTH parties are notified, the order's
+                        // chat thread and its proof crop file are
+                        // removed with it, and stock reserved by a
+                        // not-yet-released order goes back to the
+                        // listing (fix #8). A RELEASED order's stock
+                        // stays consumed; a CANCELLED one already
+                        // restored its stock at cancel time (flag).
+                        val fresh = Store.find("orders", o.optString("id")) ?: o
+                        val st = fresh.optString("status")
+                        if (st != "RELEASED" && st != "CANCELLED") restoreOrderStock(fresh)
+                        Store.notify(o.optString("buyerEmail"),
+                            Lang.t("n_order_deleted") + " " + o.optString("title"))
+                        Store.notify(o.optString("sellerEmail"),
+                            Lang.t("n_order_deleted") + " " + o.optString("title"))
+                        Store.removeMessagesFor(o.optString("id"))
+                        deleteCropTemp(fresh.optString("proofImage"))
                         Store.remove("orders", o.optString("id"))
                         toast(Lang.t("deleted_msg"))
                         showTab("account")
@@ -4411,7 +4770,12 @@ class MainActivity : AppCompatActivity() {
             // unlocks contact for both sides. At this exact moment BOTH
             // parties are told the payment is confirmed and that they
             // can now contact each other (the per-order chat opens too).
-            Store.update("orders", o.optString("id")) { it.put("status", "RELEASED") }
+            // releasedAt is stamped for the background release
+            // notification's watermark (v1.0.17, audit fix #10).
+            Store.update("orders", o.optString("id")) {
+                it.put("status", "RELEASED")
+                it.put("releasedAt", System.currentTimeMillis())
+            }
             Store.notify(o.optString("sellerEmail"),
                 Lang.t("n_payment_confirmed_seller") + " — " + o.optString("title"))
             Store.notify(o.optString("buyerEmail"),
@@ -4491,7 +4855,35 @@ class MainActivity : AppCompatActivity() {
                     c.addView(shot)
                 }
                 val confirm = goldBtn(Lang.t("admin_accept_release"))
-                confirm.setOnClickListener { releaseOrder() }
+                confirm.setOnClickListener {
+                    // CONFIRM + RE-CHECK (v1.0.17, audit fix #6):
+                    // releasing used to fire on ONE tap with no
+                    // confirmation and no status re-check — a misclick
+                    // irreversibly released the order and unlocked
+                    // buyer↔seller contact (there is no un-release).
+                    // Now a dialog summarizes the deal first, and the
+                    // handler verifies the order is STILL awaiting
+                    // proof review before releasing it.
+                    AlertDialog.Builder(this)
+                        .setTitle(Lang.t("admin_accept_release"))
+                        .setMessage(String.format(Lang.t("confirm_release_msg"),
+                            o.optString("title") + " · " + money(o.optDouble("total")) +
+                                " · " + Lang.t("commission") + " " + money(o.optDouble("commission"))))
+                        .setPositiveButton(Lang.t("admin_accept_release")) { _, _ ->
+                            val fresh = Store.find("orders", o.optString("id"))
+                            if (fresh == null ||
+                                (fresh.optString("status") != "PROOF_SUBMITTED" &&
+                                    fresh.optString("status") != "AWAITING")) {
+                                // State moved on (cancelled/deleted/
+                                // already released): refresh, don't act.
+                                showTab("account")
+                                return@setPositiveButton
+                            }
+                            releaseOrder()
+                        }
+                        .setNegativeButton(Lang.t("btn_cancel"), null)
+                        .show()
+                }
                 c.addView(confirm)
                 val reject = darkBtn(Lang.t("admin_reject_comment"))
                 reject.setOnClickListener {
@@ -4704,7 +5096,14 @@ class MainActivity : AppCompatActivity() {
      * No silent path.
      */
     private fun manualUpdateCheck(btn: Button) {
-        if (updateCheckInFlight) return
+        // Never silent (v1.0.17, audit fix #13): while another check is
+        // in flight (common right after a cold start), the button used
+        // to just return — it looked dead, contradicting its
+        // always-reports contract. Now it says so.
+        if (updateCheckInFlight) {
+            toast(Lang.t("update_checking"))
+            return
+        }
         updateCheckInFlight = true
         btn.isEnabled = false
         Thread {

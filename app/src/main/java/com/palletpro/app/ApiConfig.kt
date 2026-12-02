@@ -60,14 +60,16 @@ object ApiConfig {
     const val OWNER_NOTIFICATION_EMAIL = "palletpro.france@gmail.com"
 
     /**
-     * The owner's CURRENT official admin password — an owner-directed
-     * migration/recovery constant (same approach as the web app): installs
-     * that seeded an OLDER admin password in an earlier version keep that
-     * stored hash across updates, so the new seed alone never applies to
-     * them. Instead, when the admin Gmail signs in with THIS password,
-     * Store.verifyAdminPassword replaces the stored hash with a fresh
-     * salted hash of it and signs in (see Store). After migration the
-     * password stays changeable from the admin panel as usual.
+     * The INITIAL admin password, seeded as a salted hash ONLY on fresh
+     * installs where no admin hash exists at all (see Store.init).
+     * (v1.0.17, audit fix #1: up to v1.0.16 this constant was ALSO
+     * accepted directly at sign-in as a migration/recovery path and
+     * re-seeded the stored hash — a hardcoded backdoor that changing
+     * the admin password could never revoke. That acceptance is gone:
+     * sign-in verifies the stored hash only, so once the owner changes
+     * his admin password this value stops working, and a forgotten
+     * password is recovered by an emailed code to the owner mailbox
+     * instead — «نسيت كلمة سر الأدمن» on the admin unlock screen.)
      */
     const val OWNER_ADMIN_PASSWORD = "eslamahmedfifty02"
 }
