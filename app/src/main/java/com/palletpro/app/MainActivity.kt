@@ -292,6 +292,47 @@ class MainActivity : AppCompatActivity() {
 
     private fun toast(msg: String) = Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
 
+    /**
+     * CONTRAST RULE (owner-reported bug class): the app theme is DARK, so
+     * stock widgets (RadioButton, Spinner) inherit near-WHITE text — which
+     * is invisible on the cream cards. Every widget placed on a cream card
+     * must therefore set its text color EXPLICITLY to dark brown.
+     */
+    private fun darkRadio(text: String): RadioButton = RadioButton(this).apply {
+        this.text = text; id = View.generateViewId()
+        setTextColor(Color.parseColor("#1D1710")); textSize = 15f
+        setPadding(dp(6), dp(4), dp(6), dp(4))
+    }
+
+    /** Spinner for cream cards: white field, gold border, DARK text everywhere. */
+    private fun styledSpinner(items: List<String>): Spinner {
+        val adapter = object : ArrayAdapter<String>(this, android.R.layout.simple_spinner_item, items) {
+            private fun style(v: View): View {
+                (v as? TextView)?.apply {
+                    setTextColor(Color.parseColor("#1D1710")); textSize = 15f
+                    setSingleLine(true)
+                    setPadding(dp(8), dp(6), dp(8), dp(6))
+                }
+                return v
+            }
+            override fun getView(pos: Int, convert: View?, parent: ViewGroup): View =
+                style(super.getView(pos, convert, parent))
+            override fun getDropDownView(pos: Int, convert: View?, parent: ViewGroup): View =
+                style(super.getDropDownView(pos, convert, parent))
+        }
+        adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
+        return Spinner(this).apply {
+            this.adapter = adapter
+            background = GradientDrawable().apply {
+                setColor(Color.WHITE); cornerRadius = dp(8).toFloat()
+                setStroke(dp(1), Color.parseColor("#C99700"))
+            }
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+                .apply { setMargins(0, dp(4), 0, dp(8)) }
+        }
+    }
+
     // ---------------- header & nav ----------------
     private fun statusBarHeightPx(): Int {
         val id = resources.getIdentifier("status_bar_height", "dimen", "android")
@@ -404,14 +445,16 @@ class MainActivity : AppCompatActivity() {
             setBackgroundColor(Color.parseColor("#1E170E"))
             setPadding(dp(2), dp(6), dp(2), dp(8))
         }
-        // Every tab: a LARGE icon (27sp glyph) above its label. The active
-        // tab gets a gold-outlined pill behind the icon + a bold gold label.
+        // Every tab: a LARGE, distinct icon (29sp glyph) above its label.
+        // The active tab gets a gold-outlined pill behind the icon + a
+        // bright-gold bold label; inactive labels stay bold and bright
+        // (full contrast on the dark bar — never faded or clipped).
         val tabs = listOf(
-            Triple("home", "tab_home", "\uD83C\uDFE0"),        // 🏠
-            Triple("market", "tab_market", "\uD83D\uDED2"),    // 🛒
-            Triple("requests", "tab_requests", "\uD83D\uDCCB"), // 📋
-            Triple("notifs", "tab_notifs", "\uD83D\uDD14"),    // 🔔
-            Triple("account", "tab_account", "\uD83D\uDC64")   // 👤
+            Triple("home", "tab_home", "\uD83C\uDFE0"),        // 🏠 home
+            Triple("market", "tab_market", "\uD83C\uDFEA"),    // 🏪 market/store
+            Triple("requests", "tab_requests", "\uD83D\uDCCB"), // 📋 buy requests
+            Triple("notifs", "tab_notifs", "\uD83D\uDD14"),    // 🔔 notifications
+            Triple("account", "tab_account", "\uD83D\uDC64")   // 👤 account
         )
         navItems.clear()
         for ((key, labelKey, icon) in tabs) {
@@ -421,7 +464,7 @@ class MainActivity : AppCompatActivity() {
                 isClickable = true
                 setOnClickListener { showTab(key) }
             }
-            val iconTv = tv(icon, 27f).apply {
+            val iconTv = tv(icon, 29f).apply {
                 gravity = Gravity.CENTER
                 setPadding(dp(12), dp(3), dp(12), dp(3))
             }
@@ -445,8 +488,14 @@ class MainActivity : AppCompatActivity() {
             } else {
                 wrap.addView(iconTv)
             }
-            val labelTv = tv(Lang.t(labelKey), 12f, false, Color.parseColor("#F5D67B")).apply {
+            val labelTv = tv(Lang.t(labelKey), 12f, true, Color.parseColor("#E9D9AE")).apply {
                 gravity = Gravity.CENTER
+                // Never clipped: allow a second line for long labels
+                // (e.g. «طلبات الشراء») instead of cutting the text off.
+                maxLines = 2
+                setSingleLine(false)
+                setLineSpacing(0f, 0.95f)
+                setPadding(dp(1), dp(1), dp(1), 0)
             }
             wrap.addView(labelTv)
             navItems[key] = iconTv to labelTv
@@ -464,8 +513,10 @@ class MainActivity : AppCompatActivity() {
                 setColor(Color.parseColor("#3A2C10")); cornerRadius = dp(14).toFloat()
                 setStroke(dp(1), Color.parseColor("#C99700"))
             } else null
-            labelTv.setTypeface(labelTv.typeface, if (active) Typeface.BOLD else Typeface.NORMAL)
-            labelTv.setTextColor(Color.parseColor(if (active) "#E8B923" else "#B8A888"))
+            // Labels are ALWAYS bold; only the color changes with state —
+            // bright gold when active, warm bright cream when not.
+            labelTv.setTypeface(labelTv.typeface, Typeface.BOLD)
+            labelTv.setTextColor(Color.parseColor(if (active) "#FFC93C" else "#E9D9AE"))
         }
     }
 
@@ -592,8 +643,7 @@ class MainActivity : AppCompatActivity() {
             .filter { it.isNotEmpty() }.distinctBy { it.lowercase() }.sorted()
         val values = listOf("") + cities
         val labels = listOf(Lang.t("all_france")) + cities
-        val sp = Spinner(this)
-        sp.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, labels)
+        val sp = styledSpinner(labels)
         sp.setSelection(values.indexOfFirst { it.equals(Store.cityFilter, ignoreCase = true) }.coerceAtLeast(0))
         sp.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
             override fun onItemSelected(parent: AdapterView<*>?, v: View?, pos: Int, id: Long) {
@@ -786,8 +836,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun typeSpinner(): Spinner {
         val keys = listOf("type_new", "type_used1", "type_used2", "type_recond", "type_oneway", "type_other")
-        val sp = Spinner(this)
-        sp.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, keys.map { Lang.t(it) })
+        val sp = styledSpinner(keys.map { Lang.t(it) })
         sp.tag = keys
         return sp
     }
@@ -812,8 +861,8 @@ class MainActivity : AppCompatActivity() {
         // pricing mode: per piece OR wholesale tiers by quantity
         c.addView(tv(Lang.t("price_mode"), 14f, true))
         val modeGroup = RadioGroup(this).apply { orientation = RadioGroup.HORIZONTAL }
-        val rbPiece = RadioButton(this).apply { text = Lang.t("mode_piece"); id = View.generateViewId() }
-        val rbTiers = RadioButton(this).apply { text = Lang.t("mode_wholesale"); id = View.generateViewId() }
+        val rbPiece = darkRadio(Lang.t("mode_piece"))
+        val rbTiers = darkRadio(Lang.t("mode_wholesale"))
         modeGroup.addView(rbPiece); modeGroup.addView(rbTiers)
         modeGroup.check(rbPiece.id)
         c.addView(modeGroup)
@@ -1085,8 +1134,8 @@ class MainActivity : AppCompatActivity() {
         val c = card()
         c.addView(tv(Lang.t("signup_title"), 17f, true))
         val roleGroup = RadioGroup(this).apply { orientation = RadioGroup.HORIZONTAL }
-        val rbT = RadioButton(this).apply { text = Lang.t("role_trader"); id = View.generateViewId() }
-        val rbB = RadioButton(this).apply { text = Lang.t("role_buyer"); id = View.generateViewId() }
+        val rbT = darkRadio(Lang.t("role_trader"))
+        val rbB = darkRadio(Lang.t("role_buyer"))
         roleGroup.addView(rbT); roleGroup.addView(rbB); roleGroup.check(rbB.id)
         c.addView(roleGroup)
         val nameIn = input(Lang.t("field_name")); c.addView(nameIn)
@@ -1334,35 +1383,131 @@ class MainActivity : AppCompatActivity() {
     /**
      * Bottom-sheet-style dialog listing the device's Gmail accounts plus
      * previously used accounts, and «استخدام حساب آخر» to type a different
-     * Gmail. Picking an account fills the Gmail field (and signs in at once
-     * if a password is already typed). Everything stays inside the app.
+     * Gmail. Picking an account starts the Gmail verification-code flow
+     * (startGmailCodeSignIn). Everything stays inside the app.
      */
     private fun showGmailPickerDialog() {
         val mailIn = pickerMailIn ?: return
-        val pwIn = pickerPwIn ?: return
         val accounts = (deviceGmailAccounts() + Store.knownAccounts()).distinct()
         val items = accounts + Lang.t("use_other_account")
         AlertDialog.Builder(this)
             .setTitle(Lang.t("pick_account"))
             .setItems(items.toTypedArray()) { _, which ->
                 if (which < accounts.size) {
-                    val email = accounts[which]
-                    mailIn.setText(email)
-                    mailIn.setSelection(email.length)
-                    val pw = pwIn.text.toString()
-                    if (pw.isNotEmpty()) attemptSignIn(email, pw)
-                    else {
-                        toast(Lang.t("enter_password_hint"))
-                        pwIn.requestFocus()
-                    }
+                    startGmailCodeSignIn(accounts[which])
                 } else {
-                    // "Use another account": clear and focus the Gmail field.
-                    mailIn.setText("")
+                    // "Use another account": focus the Gmail field so the
+                    // user types it, then taps «الدخول بالجيميل» again.
                     mailIn.requestFocus()
                 }
             }
             .setNegativeButton(Lang.t("btn_cancel"), null)
             .show()
+    }
+
+    /**
+     * «الدخول بالجيميل» flow: a 6-digit verification code is sent to the
+     * chosen Gmail (Mailer — with the honest in-app test-mode notice while
+     * no sending mailbox is configured), then gmailVerifyView collects it.
+     * The admin Gmail is excluded here: the admin always signs in with his
+     * password (attemptSignIn checks those credentials FIRST).
+     */
+    private fun startGmailCodeSignIn(email: String) {
+        if (!email.contains("@") || !email.contains(".")) {
+            toast(Lang.t("invalid_gmail")); return
+        }
+        if (email == ApiConfig.OWNER_NOTIFICATION_EMAIL) {
+            toast(Lang.t("admin_use_password")); return
+        }
+        val code = (100000..999999).random().toString()
+        Store.pendingJson = JSONObject()
+            .put("kind", "gmail").put("email", email).put("code", code)
+            .put("expiresAt", System.currentTimeMillis() + 10 * 60 * 1000L)
+            .put("attempts", 0).toString()
+        Mailer.sendCode(email, code)
+        showRaw(gmailVerifyView())
+    }
+
+    private fun gmailVerifyView(): View {
+        val col = column()
+        val back = darkBtn("← " + Lang.t("tab_account")); back.setOnClickListener { showTab("account") }
+        col.addView(back)
+        val c = card()
+        val p = pendingObj()
+        c.addView(tv(Lang.t("verify_title"), 18f, true))
+        c.addView(tv(Lang.t("verify_msg"), 13f))
+        if (p == null) { col.addView(c); return scrollOf(col) }
+        testModeNotice(c, p)
+        val codeIn = input(Lang.t("field_code"), numeric = true); c.addView(codeIn)
+        val btn = goldBtn(Lang.t("btn_verify"))
+        btn.setOnClickListener {
+            if (!checkPendingCode(codeIn.text.toString().trim())) {
+                toast(Lang.t("code_wrong")); return@setOnClickListener
+            }
+            val email = p.optString("email")
+            Store.pendingJson = null
+            Store.rememberAccount(email)
+            val user = Store.findUser(email)
+            if (user != null) {
+                // ONE GMAIL = ONE ACCOUNT: an existing account is signed
+                // in — a second account for the same Gmail is never created.
+                Store.sessionEmail = email
+                Store.sessionName = user.optString("name")
+                val r = user.optString("role")
+                if (r == "trader" || r == "buyer") {
+                    Store.sessionRole = r
+                    toast(Lang.t("welcome"))
+                    showTab("account")
+                } else {
+                    Store.sessionRole = null
+                    showRaw(roleChoiceView())
+                }
+            } else {
+                // No account for this Gmail yet: finish creating it here —
+                // the role (بائع/مشتري) is asked ONCE, at registration.
+                showRaw(gmailRegisterView(email))
+            }
+        }
+        c.addView(btn)
+        col.addView(c)
+        return scrollOf(col)
+    }
+
+    /** Gmail-flow registration: name + the one-time role choice. */
+    private fun gmailRegisterView(email: String): View {
+        val col = column()
+        val c = card()
+        c.addView(tv(Lang.t("complete_signup"), 18f, true))
+        c.addView(tv(email, 14f, true, Color.parseColor("#8A6800")))
+        val nameIn = input(Lang.t("field_name")); c.addView(nameIn)
+        c.addView(tv(Lang.t("choose_role_title"), 15f, true))
+        val roleGroup = RadioGroup(this).apply { orientation = RadioGroup.HORIZONTAL }
+        val rbT = darkRadio(Lang.t("role_trader"))
+        val rbB = darkRadio(Lang.t("role_buyer"))
+        roleGroup.addView(rbT); roleGroup.addView(rbB); roleGroup.check(rbB.id)
+        c.addView(roleGroup)
+        val btn = goldBtn(Lang.t("btn_signup"))
+        btn.setOnClickListener {
+            // ONE GMAIL = ONE ACCOUNT — re-checked at submit time.
+            if (Store.findUser(email) != null) {
+                toast(Lang.t("email_taken")); return@setOnClickListener
+            }
+            val name = nameIn.text.toString().trim()
+                .ifEmpty { email.substringBefore("@") }
+            val role = if (roleGroup.checkedRadioButtonId == rbT.id) "trader" else "buyer"
+            // Verified by the Gmail code, so no password yet (empty hash);
+            // the user can set one later from the Account tab.
+            Store.createAccount(name, email, "", role, "")
+            Store.sessionEmail = email
+            Store.sessionName = name
+            Store.sessionRole = role
+            Store.rememberAccount(email)
+            toast(Lang.t("welcome"))
+            showTab("account")
+        }
+        c.addView(btn)
+        col.addView(c)
+        return scrollOf(col)
     }
 
     // ---------------- account: Gmail sign-in + orders ----------------
@@ -1404,7 +1549,8 @@ class MainActivity : AppCompatActivity() {
             c.addView(signInBtn)
             // (b) «تسجيل الدخول بـ Gmail» button (white, Google-style) with
             // the official multicolor Google "G" in a badge beside the label.
-            // It opens the IN-APP Gmail account picker (see showGmailPicker).
+            // It opens the IN-APP Gmail account picker, then a 6-digit code
+            // is sent to the picked Gmail (see startGmailCodeSignIn).
             val btn = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER
                 isClickable = true; isFocusable = true
@@ -1433,7 +1579,13 @@ class MainActivity : AppCompatActivity() {
                         .apply { marginStart = dp(10) }
                 })
             }
-            btn.setOnClickListener { showGmailPicker(mailIn, pwIn) }
+            btn.setOnClickListener {
+                // Typed Gmail -> straight to the verification-code flow;
+                // empty field -> open the in-app account picker first.
+                val typed = mailIn.text.toString().trim().lowercase()
+                if (typed.contains("@") && typed.contains(".")) startGmailCodeSignIn(typed)
+                else showGmailPicker(mailIn, pwIn)
+            }
             c.addView(btn)
             val forgot = darkBtn(Lang.t("forgot_pw"))
             forgot.setOnClickListener { showRaw(forgotView()) }
@@ -1652,10 +1804,10 @@ class MainActivity : AppCompatActivity() {
         // Payment-account TYPE: bank account / transfer number / PayPal / cash.
         pm.addView(tv(Lang.t("pm_type"), 14f, true))
         val pmTypeGroup = RadioGroup(this).apply { orientation = RadioGroup.HORIZONTAL }
-        val pmRbBank = RadioButton(this).apply { text = Lang.t("pm_type_bank"); id = View.generateViewId() }
-        val pmRbTransfer = RadioButton(this).apply { text = Lang.t("pm_type_transfer"); id = View.generateViewId() }
-        val pmRbPaypal = RadioButton(this).apply { text = Lang.t("pm_type_paypal"); id = View.generateViewId() }
-        val pmRbCash = RadioButton(this).apply { text = Lang.t("pm_type_cash"); id = View.generateViewId() }
+        val pmRbBank = darkRadio(Lang.t("pm_type_bank"))
+        val pmRbTransfer = darkRadio(Lang.t("pm_type_transfer"))
+        val pmRbPaypal = darkRadio(Lang.t("pm_type_paypal"))
+        val pmRbCash = darkRadio(Lang.t("pm_type_cash"))
         pmTypeGroup.addView(pmRbBank); pmTypeGroup.addView(pmRbTransfer)
         pmTypeGroup.addView(pmRbPaypal); pmTypeGroup.addView(pmRbCash)
         pmTypeGroup.check(pmRbBank.id)

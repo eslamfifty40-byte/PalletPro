@@ -18,7 +18,7 @@ object Lang {
         "tab_home" to "الرئيسية", "tab_market" to "السوق", "tab_requests" to "طلبات الشراء",
         "tab_notifs" to "الإشعارات", "tab_account" to "حسابي", "back" to "رجوع",
         "company" to "شركة أحمد حمدان للبليتات الخشب — فرنسا",
-        "founder_name" to "أحمد حمدان محمد شعيب",
+        "founder_name" to "أحمد حمدان محمد موسى شعيب",
         "founder_title" to "رجل أعمال مصري في فرنسا، وصاحب شركة متخصصة في البليتات الخشب",
         "founder_bio" to "بدأ بالشغل والجدية، وبنى اسمه بالثقة والالتزام بالمواعيد وجودة الشغل. اشتغل بإيده وبنى شركته بنفسه في الغربة، واسمه معروف بالجدية والالتزام وجودة الشغل. كلمته عهد، وشغله بيتكلم عنه.",
         "slogan" to "شعاره: شغل نضيف، وكلمة تتحترم",
@@ -95,7 +95,7 @@ object Lang {
         "forgot_pw" to "نسيت كلمة السر", "reset_title" to "استعادة كلمة السر",
         "btn_send_code" to "ابعت كود الاستعادة", "btn_reset" to "تعيين كلمة السر الجديدة",
         "pw_updated" to "تم تحديث كلمة السر",
-        "email_taken" to "البريد ده مسجل قبل كده — سجل دخول",
+        "email_taken" to "هذا الجيميل مسجل بحساب واحد من قبل — سجّل دخول",
         "btn_signin" to "تسجيل الدخول",
         "pick_account" to "اختر حساب Gmail",
         "use_other_account" to "استخدام حساب آخر",
@@ -103,14 +103,14 @@ object Lang {
         "choose_role_title" to "اختر دورك",
         "choose_role_msg" to "أنت تاجر (بائع) ولا مشتري؟ تقدر تغيّره في أي وقت من تبويب «حسابي».",
         "change_role" to "تغيير الدور",
-        "role_saved" to "تم حفظ الدور", "btn_cancel" to "إلغاء"
+        "role_saved" to "تم حفظ الدور", "btn_cancel" to "إلغاء", "admin_use_password" to "حساب الأدمن: سجّل دخول بالباسورد من فضلك", "complete_signup" to "إكمال إنشاء الحساب"
     )
 
     private val en = mapOf(
         "tab_home" to "Home", "tab_market" to "Market", "tab_requests" to "Buy requests",
         "tab_notifs" to "Notifications", "tab_account" to "Account", "back" to "Back",
         "company" to "Ahmed Hamdan Wooden Pallets Co. — France",
-        "founder_name" to "Ahmed Hamdan Mohamed Shoaib",
+        "founder_name" to "Ahmed Hamdan Mohamed Moussa Shoaib",
         "founder_title" to "Egyptian businessman in France, owner of a wooden pallet company",
         "founder_bio" to "He started with hard work and seriousness, and built his name on trust, punctuality and quality. He built his company himself abroad; his name stands for reliability and quality work. His word is a promise, and his work speaks for him.",
         "slogan" to "His motto: clean work, and a word that is respected",
@@ -187,7 +187,7 @@ object Lang {
         "forgot_pw" to "Forgot password", "reset_title" to "Reset password",
         "btn_send_code" to "Send reset code", "btn_reset" to "Set new password",
         "pw_updated" to "Password updated",
-        "email_taken" to "This email is already registered — sign in",
+        "email_taken" to "This Gmail is already registered to one account — please sign in",
         "btn_signin" to "Sign in",
         "pick_account" to "Choose a Gmail account",
         "use_other_account" to "Use another account",
@@ -195,14 +195,14 @@ object Lang {
         "choose_role_title" to "Choose your role",
         "choose_role_msg" to "Are you a trader (seller) or a buyer? You can change it anytime from the Account tab.",
         "change_role" to "Change role",
-        "role_saved" to "Role saved", "btn_cancel" to "Cancel"
+        "role_saved" to "Role saved", "btn_cancel" to "Cancel", "admin_use_password" to "Admin account: please sign in with the password", "complete_signup" to "Finish creating your account"
     )
 
     private val fr = mapOf(
         "tab_home" to "Accueil", "tab_market" to "Marché", "tab_requests" to "Demandes",
         "tab_notifs" to "Notifications", "tab_account" to "Compte", "back" to "Retour",
         "company" to "Société Ahmed Hamdan — Palettes en bois, France",
-        "founder_name" to "Ahmed Hamdan Mohamed Shoaib",
+        "founder_name" to "Ahmed Hamdan Mohamed Moussa Shoaib",
         "founder_title" to "Homme d'affaires égyptien en France, propriétaire d'une société de palettes en bois",
         "founder_bio" to "Il a commencé par le travail et le sérieux, et a bâti son nom sur la confiance, la ponctualité et la qualité. Il a construit son entreprise lui-même à l'étranger ; son nom est synonyme de sérieux et de qualité. Sa parole est un engagement, et son travail parle pour lui.",
         "slogan" to "Sa devise : un travail propre, et une parole respectée",
@@ -279,7 +279,7 @@ object Lang {
         "forgot_pw" to "Mot de passe oublié", "reset_title" to "Réinitialiser le mot de passe",
         "btn_send_code" to "Envoyer le code", "btn_reset" to "Définir le nouveau mot de passe",
         "pw_updated" to "Mot de passe mis à jour",
-        "email_taken" to "Cet e-mail est déjà enregistré — connectez-vous",
+        "email_taken" to "Ce Gmail est déjà lié à un seul compte — connectez-vous",
         "btn_signin" to "Se connecter",
         "pick_account" to "Choisissez un compte Gmail",
         "use_other_account" to "Utiliser un autre compte",
@@ -287,14 +287,14 @@ object Lang {
         "choose_role_title" to "Choisissez votre rôle",
         "choose_role_msg" to "Êtes-vous commerçant (vendeur) ou acheteur ? Vous pouvez le changer à tout moment depuis l'onglet Compte.",
         "change_role" to "Changer de rôle",
-        "role_saved" to "Rôle enregistré", "btn_cancel" to "Annuler"
+        "role_saved" to "Rôle enregistré", "btn_cancel" to "Annuler", "admin_use_password" to "Compte admin : connectez-vous avec le mot de passe", "complete_signup" to "Terminer la création du compte"
     )
 
     private val it = mapOf(
         "tab_home" to "Home", "tab_market" to "Mercato", "tab_requests" to "Richieste",
         "tab_notifs" to "Notifiche", "tab_account" to "Account", "back" to "Indietro",
         "company" to "Ahmed Hamdan — Pallet in legno, Francia",
-        "founder_name" to "Ahmed Hamdan Mohamed Shoaib",
+        "founder_name" to "Ahmed Hamdan Mohamed Moussa Shoaib",
         "founder_title" to "Imprenditore egiziano in Francia, proprietario di un'azienda di pallet in legno",
         "founder_bio" to "Ha iniziato con il lavoro e la serietà, e ha costruito il suo nome sulla fiducia, la puntualità e la qualità. Ha costruito la sua azienda da solo all'estero; il suo nome è sinonimo di affidabilità e qualità. La sua parola è una promessa, e il suo lavoro parla per lui.",
         "slogan" to "Il suo motto: lavoro pulito, e una parola rispettata",
@@ -371,7 +371,7 @@ object Lang {
         "forgot_pw" to "Password dimenticata", "reset_title" to "Reimposta password",
         "btn_send_code" to "Invia codice", "btn_reset" to "Imposta nuova password",
         "pw_updated" to "Password aggiornata",
-        "email_taken" to "Questa email è già registrata — accedi",
+        "email_taken" to "Questa Gmail è già registrata con un solo account — accedi",
         "btn_signin" to "Accedi",
         "pick_account" to "Scegli un account Gmail",
         "use_other_account" to "Usa un altro account",
@@ -379,7 +379,7 @@ object Lang {
         "choose_role_title" to "Scegli il tuo ruolo",
         "choose_role_msg" to "Sei un commerciante (venditore) o un acquirente? Puoi cambiarlo in qualsiasi momento dalla scheda Account.",
         "change_role" to "Cambia ruolo",
-        "role_saved" to "Ruolo salvato", "btn_cancel" to "Annulla"
+        "role_saved" to "Ruolo salvato", "btn_cancel" to "Annulla", "admin_use_password" to "Account admin: accedi con la password", "complete_signup" to "Completa la creazione dell'account"
     )
 
     private val maps = mapOf("ar" to ar, "en" to en, "fr" to fr, "it" to it)

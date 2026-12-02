@@ -279,11 +279,11 @@ object Store {
     // ---------- seed data (user's own pallet photos, real France price ranges) ----------
     private fun seed() {
         val seller = "hamdan@palletpro.fr"
-        registerUser("Ahmed Hamdan Mohamed Shoaib", seller, "trader")
+        registerUser("Ahmed Hamdan Mohamed Moussa Shoaib", seller, "trader")
         fun listing(title: String, type: String, price: Double, qty: Int, city: String, img: String,
                     mode: String = "piece", tiers: List<Tier> = emptyList()) {
             val o = JSONObject()
-                .put("sellerEmail", seller).put("sellerName", "Ahmed Hamdan Mohamed Shoaib")
+                .put("sellerEmail", seller).put("sellerName", "Ahmed Hamdan Mohamed Moussa Shoaib")
                 .put("title", title).put("type", type).put("price", price)
                 .put("qty", qty).put("city", city).put("image", img)
                 .put("desc", "").put("pricingMode", mode)
