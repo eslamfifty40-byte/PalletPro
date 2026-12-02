@@ -1,0 +1,54 @@
+name: Build PALLET PRO APK
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Generate release keystore
+        run: |
+          keytool -genkeypair -v -keystore "$RUNNER_TEMP/palletpro.jks" \
+            -alias palletpro -keyalg RSA -keysize 2048 -validity 10000 \
+            -storepass palletpro123 -keypass palletpro123 \
+            -dname "CN=PALLET PRO, O=Ahmed Hamdan Pallets, C=FR"
+
+      - name: Build release APK
+        env:
+          PALLET_KEYSTORE: ${{ runner.temp }}/palletpro.jks
+          PALLET_KEYSTORE_PASS: palletpro123
+          PALLET_KEY_ALIAS: palletpro
+          PALLET_KEY_PASS: palletpro123
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleRelease --stacktrace
+          cp app/build/outputs/apk/release/app-release.apk PalletPro-v1.0.apk
+          ls -la PalletPro-v1.0.apk
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: PalletPro-v1.0-apk
+          path: PalletPro-v1.0.apk
+
+      - name: Publish GitHub Release v1.0
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.0
+          name: PALLET PRO v1.0
+          files: PalletPro-v1.0.apk
