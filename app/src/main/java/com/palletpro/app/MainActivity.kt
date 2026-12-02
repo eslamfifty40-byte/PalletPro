@@ -70,11 +70,15 @@ class MainActivity : AppCompatActivity() {
     private var formPhotoStatus: TextView? = null
     private var cameraFile: File? = null
 
+    private fun applyFormPhoto(ref: String) {
+        formImageRef = ref
+        formPreview?.let { it.visibility = View.VISIBLE; loadInto(it, ref) }
+        formPhotoStatus?.text = Lang.t("photo_ok")
+    }
+
     private val cameraLauncher = registerForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
         if (ok && cameraFile != null) {
-            formImageRef = "file:" + cameraFile!!.absolutePath
-            formPreview?.let { loadInto(it, formImageRef) }
-            formPhotoStatus?.text = Lang.t("photo_ok")
+            routePhotoToCrop("file:" + cameraFile!!.absolutePath, 900) { applyFormPhoto(it) }
         }
     }
 
@@ -83,9 +87,7 @@ class MainActivity : AppCompatActivity() {
             try {
                 contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
             } catch (e: Exception) { /* read permission may still work for session */ }
-            formImageRef = uri.toString()
-            formPreview?.let { loadInto(it, formImageRef) }
-            formPhotoStatus?.text = Lang.t("photo_ok")
+            routePhotoToCrop(uri.toString(), 900) { applyFormPhoto(it) }
         }
     }
 
@@ -95,11 +97,15 @@ class MainActivity : AppCompatActivity() {
     private var proofPhotoStatus: TextView? = null
     private var proofCameraFile: File? = null
 
+    private fun applyProofPhoto(ref: String) {
+        proofImageRef = ref
+        proofPreview?.let { it.visibility = View.VISIBLE; loadInto(it, ref) }
+        proofPhotoStatus?.text = Lang.t("photo_ok")
+    }
+
     private val proofCameraLauncher = registerForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
         if (ok && proofCameraFile != null) {
-            proofImageRef = "file:" + proofCameraFile!!.absolutePath
-            proofPreview?.let { loadInto(it, proofImageRef) }
-            proofPhotoStatus?.text = Lang.t("photo_ok")
+            routePhotoToCrop("file:" + proofCameraFile!!.absolutePath, 900) { applyProofPhoto(it) }
         }
     }
 
@@ -108,37 +114,34 @@ class MainActivity : AppCompatActivity() {
             try {
                 contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
             } catch (e: Exception) { /* read permission may still work for session */ }
-            proofImageRef = uri.toString()
-            proofPreview?.let { loadInto(it, proofImageRef) }
-            proofPhotoStatus?.text = Lang.t("photo_ok")
+            routePhotoToCrop(uri.toString(), 900) { applyProofPhoto(it) }
         }
     }
 
-    /** Photo picker row for the payment-proof form (camera + files). */
+    /** Photo picker for the payment-proof form: preview hidden until a
+     *  photo is chosen, then the big stacked source buttons. */
     private fun proofPhotoRow(): View {
         proofImageRef = ""
         val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         proofPreview = ImageView(this).apply {
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(150))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(220))
             setBackgroundColor(Color.parseColor("#E8DCC3"))
             scaleType = ImageView.ScaleType.CENTER_CROP
+            visibility = View.GONE
         }
+        makeSquare(proofPreview!!)
         box.addView(proofPreview)
         proofPhotoStatus = tv("", 13f)
         box.addView(proofPhotoStatus)
-        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        val cam = darkBtn(Lang.t("btn_camera"))
-        cam.setOnClickListener {
-            val dir = File(cacheDir, "camera").apply { mkdirs() }
-            proofCameraFile = File(dir, "proof_${System.currentTimeMillis()}.jpg")
-            val uri = FileProvider.getUriForFile(this, "$packageName.fileprovider", proofCameraFile!!)
-            proofCameraLauncher.launch(uri)
-        }
-        val files = darkBtn(Lang.t("btn_files"))
-        files.setOnClickListener { proofDocLauncher.launch(arrayOf("image/*")) }
-        row.addView(cam, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        row.addView(files, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        box.addView(row)
+        box.addView(bigPhotoButtons(
+            onCamera = {
+                val dir = File(cacheDir, "camera").apply { mkdirs() }
+                proofCameraFile = File(dir, "proof_${System.currentTimeMillis()}.jpg")
+                val uri = FileProvider.getUriForFile(this, "$packageName.fileprovider", proofCameraFile!!)
+                proofCameraLauncher.launch(uri)
+            },
+            onFiles = { proofDocLauncher.launch(arrayOf("image/*")) }
+        ))
         return box
     }
 
@@ -148,11 +151,15 @@ class MainActivity : AppCompatActivity() {
     private var editPhotoStatus: TextView? = null
     private var editCameraFile: File? = null
 
+    private fun applyEditPhoto(ref: String) {
+        editImageRef = ref
+        editPreview?.let { it.visibility = View.VISIBLE; loadInto(it, ref) }
+        editPhotoStatus?.text = Lang.t("photo_ok")
+    }
+
     private val editCameraLauncher = registerForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
         if (ok && editCameraFile != null) {
-            editImageRef = "file:" + editCameraFile!!.absolutePath
-            editPreview?.let { loadInto(it, editImageRef) }
-            editPhotoStatus?.text = Lang.t("photo_ok")
+            routePhotoToCrop("file:" + editCameraFile!!.absolutePath, 900) { applyEditPhoto(it) }
         }
     }
 
@@ -161,41 +168,37 @@ class MainActivity : AppCompatActivity() {
             try {
                 contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
             } catch (e: Exception) { /* read permission may still work for session */ }
-            editImageRef = uri.toString()
-            editPreview?.let { loadInto(it, editImageRef) }
-            editPhotoStatus?.text = Lang.t("photo_ok")
+            routePhotoToCrop(uri.toString(), 900) { applyEditPhoto(it) }
         }
     }
 
-    /** Photo picker row for the admin listing-edit form, prefilled with
-     *  the listing's current photo; [editImageRef] stays empty until the
-     *  admin actually picks a new one. */
+    /** Photo picker for the admin listing-edit form, prefilled with
+     *  the listing's current photo (preview hidden when there is none);
+     *  [editImageRef] stays empty until the admin actually picks one. */
     private fun editPhotoRow(currentRef: String): View {
         editImageRef = ""
         val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         box.addView(tv(Lang.t("change_photo"), 14f, true))
         editPreview = ImageView(this).apply {
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(150))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(220))
             setBackgroundColor(Color.parseColor("#E8DCC3"))
             scaleType = ImageView.ScaleType.CENTER_CROP
+            visibility = if (currentRef.isNotEmpty()) View.VISIBLE else View.GONE
         }
+        makeSquare(editPreview!!)
         if (currentRef.isNotEmpty()) loadInto(editPreview!!, currentRef)
         box.addView(editPreview)
         editPhotoStatus = tv("", 13f)
         box.addView(editPhotoStatus)
-        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        val cam = darkBtn(Lang.t("btn_camera"))
-        cam.setOnClickListener {
-            val dir = File(cacheDir, "camera").apply { mkdirs() }
-            editCameraFile = File(dir, "edit_${System.currentTimeMillis()}.jpg")
-            val uri = FileProvider.getUriForFile(this, "$packageName.fileprovider", editCameraFile!!)
-            editCameraLauncher.launch(uri)
-        }
-        val files = darkBtn(Lang.t("btn_files"))
-        files.setOnClickListener { editDocLauncher.launch(arrayOf("image/*")) }
-        row.addView(cam, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        row.addView(files, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        box.addView(row)
+        box.addView(bigPhotoButtons(
+            onCamera = {
+                val dir = File(cacheDir, "camera").apply { mkdirs() }
+                editCameraFile = File(dir, "edit_${System.currentTimeMillis()}.jpg")
+                val uri = FileProvider.getUriForFile(this, "$packageName.fileprovider", editCameraFile!!)
+                editCameraLauncher.launch(uri)
+            },
+            onFiles = { editDocLauncher.launch(arrayOf("image/*")) }
+        ))
         return box
     }
 
@@ -205,16 +208,15 @@ class MainActivity : AppCompatActivity() {
     private var profilePhotoStatus: TextView? = null
     private var profileCameraFile: File? = null
 
+    private fun applyProfilePhoto(ref: String) {
+        profileImageRef = ref
+        profilePreview?.let { it.visibility = View.VISIBLE; loadInto(it, ref) }
+        profilePhotoStatus?.text = Lang.t("photo_ok")
+    }
+
     private val profileCameraLauncher = registerForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
         if (ok && profileCameraFile != null) {
-            val ref = "file:" + profileCameraFile!!.absolutePath
-            val bmp = decodeBitmapForCrop(ref)
-            if (bmp != null) showProfileCropDialog(bmp)
-            else { // decode failed — fall back to using the photo as-is
-                profileImageRef = ref
-                profilePreview?.let { loadInto(it, profileImageRef) }
-                profilePhotoStatus?.text = Lang.t("photo_ok")
-            }
+            routePhotoToCrop("file:" + profileCameraFile!!.absolutePath, 512) { applyProfilePhoto(it) }
         }
     }
 
@@ -223,13 +225,7 @@ class MainActivity : AppCompatActivity() {
             try {
                 contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
             } catch (e: Exception) { /* read permission may still work for session */ }
-            val bmp = decodeBitmapForCrop(uri.toString())
-            if (bmp != null) showProfileCropDialog(bmp)
-            else { // decode failed — fall back to using the photo as-is
-                profileImageRef = uri.toString()
-                profilePreview?.let { loadInto(it, profileImageRef) }
-                profilePhotoStatus?.text = Lang.t("photo_ok")
-            }
+            routePhotoToCrop(uri.toString(), 512) { applyProfilePhoto(it) }
         }
     }
 
@@ -273,10 +269,10 @@ class MainActivity : AppCompatActivity() {
     }
 
     /**
-     * Square crop view for the profile-photo ADJUST step (v1.0.11):
-     * the photo is drawn inside a centered square window; one finger
-     * drags (pan), two fingers pinch to zoom, and a slider zooms too.
-     * The bitmap always COVERS the square (offsets are clamped), so
+     * Square crop view for the shared ADJUST step (v1.0.11): the photo
+     * is drawn inside a centered square window; one finger drags
+     * (pan), two fingers pinch to zoom, and a slider zooms too. The
+     * bitmap always COVERS the square (offsets are clamped), so
      * [result] renders exactly what the user framed — a square bitmap.
      */
     private inner class CropView(private val src: Bitmap) : View(this@MainActivity) {
@@ -381,12 +377,12 @@ class MainActivity : AppCompatActivity() {
             canvas.drawRect(sqX, sqY, sqX + side, sqY + side, border)
         }
 
-        /** Renders the framed square at 512×512 — the saved avatar. */
-        fun result(): Bitmap {
-            val out = Bitmap.createBitmap(512, 512, Bitmap.Config.ARGB_8888)
+        /** Renders the framed square at [size]×[size] — the saved crop. */
+        fun result(size: Int): Bitmap {
+            val out = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
             val c = Canvas(out)
             c.drawColor(Color.parseColor("#E8DCC3"))
-            val k = 512f / side
+            val k = size / side
             c.translate((dx - sqX) * k, (dy - sqY) * k)
             c.scale(scale() * k, scale() * k)
             c.drawBitmap(src, 0f, 0f, paint)
@@ -395,12 +391,26 @@ class MainActivity : AppCompatActivity() {
     }
 
     /**
-     * PHOTO ADJUST step (v1.0.11, owner request): after picking or
-     * shooting a profile photo, the user frames it in a square crop
-     * (drag + pinch/slider zoom) before it becomes his avatar. The
-     * saved avatar is the square crop itself, stored under filesDir.
+     * UNIVERSAL PHOTO ADJUST (v1.0.11, owner request): EVERY photo
+     * picked anywhere in the app — profile, listing, buy request,
+     * payment proof, admin photo edit — is decoded and routed through
+     * this ONE shared crop step; [apply] receives the final ref (the
+     * chosen crop, stored under filesDir/crops) or, only if decoding
+     * fails, the original ref as-is. The chosen bitmap is what's
+     * stored and shown everywhere — never a re-framed original.
      */
-    private fun showProfileCropDialog(src: Bitmap) {
+    private fun routePhotoToCrop(ref: String, outSize: Int, apply: (String) -> Unit) {
+        val bmp = decodeBitmapForCrop(ref)
+        if (bmp != null) showCropDialog(bmp, outSize, apply) else apply(ref)
+    }
+
+    /**
+     * The shared ADJUST step: the user frames the photo in a square
+     * crop (drag + pinch/slider zoom), and the saved image is exactly
+     * that square crop at [outSize]×[outSize]. [onCropped] receives
+     * the crop's file ref.
+     */
+    private fun showCropDialog(src: Bitmap, outSize: Int, onCropped: (String) -> Unit) {
         val crop = CropView(src)
         val slider = SeekBar(this).apply {
             max = 100; progress = 0
@@ -437,14 +447,12 @@ class MainActivity : AppCompatActivity() {
         dialog.setOnShowListener {
             dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
                 try {
-                    val dir = File(filesDir, "avatars").apply { mkdirs() }
-                    val outFile = File(dir, "avatar_${System.currentTimeMillis()}.jpg")
+                    val dir = File(filesDir, "crops").apply { mkdirs() }
+                    val outFile = File(dir, "crop_${System.currentTimeMillis()}.jpg")
                     FileOutputStream(outFile).use { fos ->
-                        crop.result().compress(Bitmap.CompressFormat.JPEG, 90, fos)
+                        crop.result(outSize).compress(Bitmap.CompressFormat.JPEG, 90, fos)
                     }
-                    profileImageRef = "file:" + outFile.absolutePath
-                    profilePreview?.let { loadInto(it, profileImageRef) }
-                    profilePhotoStatus?.text = Lang.t("photo_ok")
+                    onCropped("file:" + outFile.absolutePath)
                 } catch (e: Exception) { toast(Lang.t("generic_error")) }
                 dialog.dismiss()
             }
@@ -452,49 +460,82 @@ class MainActivity : AppCompatActivity() {
         dialog.show()
     }
 
+    /**
+     * Squares an ImageView's frame to its own laid-out width, so a
+     * square-cropped photo fills the frame EXACTLY — CENTER_CROP of a
+     * square bitmap inside a square frame shows the user's chosen
+     * crop with no further reframing (v1.0.11, universal crop).
+     */
+    private fun makeSquare(iv: ImageView) {
+        iv.addOnLayoutChangeListener { v, left, _, right, _, _, _, _, _ ->
+            val w = right - left
+            if (w > 0 && v.layoutParams.height != w) {
+                val lp = v.layoutParams; lp.height = w; v.layoutParams = lp
+            }
+        }
+    }
+
+    /**
+     * BIG stacked photo-source buttons (v1.0.11 — the same system in
+     * every form): a tall full-width camera button (large 📷 label),
+     * and UNDER it a tall full-width «اختيار صورة من الملفات» button.
+     * Never side-by-side.
+     */
+    private fun bigPhotoButtons(onCamera: () -> Unit, onFiles: () -> Unit): View {
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val cam = darkBtn(Lang.t("btn_camera")).apply {
+            textSize = 17f; minHeight = dp(60)
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+                .apply { setMargins(0, dp(4), 0, dp(6)) }
+        }
+        cam.setOnClickListener { onCamera() }
+        box.addView(cam)
+        val files = darkBtn(Lang.t("btn_files")).apply {
+            textSize = 17f; minHeight = dp(60)
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+                .apply { setMargins(0, dp(2), 0, dp(4)) }
+        }
+        files.setOnClickListener { onFiles() }
+        box.addView(files)
+        return box
+    }
+
     /** Photo picker for the EDIT-PROFILE dialog, prefilled with the
      *  current avatar; unlike the add-form rows, [profileImageRef] starts
      *  as the CURRENT photo so saving without picking keeps it.
-     *  v1.0.11 layout: LARGE square preview centered at the top, then the
-     *  two source buttons stacked FULL-WIDTH and tall. */
+     *  v1.0.11 layout: LARGE square preview centered at the top (hidden
+     *  while there is no photo at all), then the two source buttons
+     *  stacked FULL-WIDTH and tall (bigPhotoButtons). */
     private fun profilePhotoRow(currentRef: String): View {
         profileImageRef = currentRef
         val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         box.addView(tv(Lang.t("change_photo"), 14f, true))
         profilePreview = ImageView(this).apply {
             layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(280)).apply {
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(240)).apply {
                 gravity = Gravity.CENTER_HORIZONTAL
                 setMargins(0, dp(6), 0, dp(8))
             }
             setBackgroundColor(Color.parseColor("#E8DCC3"))
             scaleType = ImageView.ScaleType.CENTER_CROP
+            visibility = if (currentRef.isNotEmpty()) View.VISIBLE else View.GONE
         }
+        makeSquare(profilePreview!!)
         if (currentRef.isNotEmpty()) loadInto(profilePreview!!, currentRef)
         box.addView(profilePreview)
         profilePhotoStatus = tv("", 13f)
         box.addView(profilePhotoStatus)
-        val cam = darkBtn(Lang.t("btn_camera")).apply {
-            minHeight = dp(56)
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-                .apply { setMargins(0, dp(4), 0, dp(6)) }
-        }
-        cam.setOnClickListener {
-            val dir = File(cacheDir, "camera").apply { mkdirs() }
-            profileCameraFile = File(dir, "profile_${System.currentTimeMillis()}.jpg")
-            val uri = FileProvider.getUriForFile(this, "$packageName.fileprovider", profileCameraFile!!)
-            profileCameraLauncher.launch(uri)
-        }
-        box.addView(cam)
-        val files = darkBtn(Lang.t("btn_files")).apply {
-            minHeight = dp(56)
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-                .apply { setMargins(0, dp(2), 0, dp(4)) }
-        }
-        files.setOnClickListener { profileDocLauncher.launch(arrayOf("image/*")) }
-        box.addView(files)
+        box.addView(bigPhotoButtons(
+            onCamera = {
+                val dir = File(cacheDir, "camera").apply { mkdirs() }
+                profileCameraFile = File(dir, "profile_${System.currentTimeMillis()}.jpg")
+                val uri = FileProvider.getUriForFile(this, "$packageName.fileprovider", profileCameraFile!!)
+                profileCameraLauncher.launch(uri)
+            },
+            onFiles = { profileDocLauncher.launch(arrayOf("image/*")) }
+        ))
         return box
     }
 
@@ -1475,6 +1516,7 @@ class MainActivity : AppCompatActivity() {
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(240))
         }
         loadInto(iv, l.optString("image"))
+        makeSquare(iv) // square frame: the seller's chosen crop shows exactly
         c.addView(iv)
         c.addView(tv(l.optString("title"), 19f, true))
         c.addView(tv(typeLabel(l.optString("type")) + " · " + l.optString("city"), 14f))
@@ -1600,30 +1642,33 @@ class MainActivity : AppCompatActivity() {
     }
 
     // ---------------- photo picking (camera + files) ----------------
+    /** Photo picker for the add-listing / add-request forms (v1.0.11):
+     *  the preview box is HIDDEN while no photo is attached (an empty
+     *  beige box confused the owner) and appears — square, showing the
+     *  adjusted crop — only after a photo is chosen. Source buttons are
+     *  the big stacked pair (bigPhotoButtons). */
     private fun photoRow(): View {
         formImageRef = ""
         val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         formPreview = ImageView(this).apply {
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(150))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(220))
             setBackgroundColor(Color.parseColor("#E8DCC3"))
             scaleType = ImageView.ScaleType.CENTER_CROP
+            visibility = View.GONE
         }
+        makeSquare(formPreview!!)
         box.addView(formPreview)
         formPhotoStatus = tv("", 13f)
         box.addView(formPhotoStatus)
-        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        val cam = darkBtn(Lang.t("btn_camera"))
-        cam.setOnClickListener {
-            val dir = File(cacheDir, "camera").apply { mkdirs() }
-            cameraFile = File(dir, "photo_${System.currentTimeMillis()}.jpg")
-            val uri = FileProvider.getUriForFile(this, "$packageName.fileprovider", cameraFile!!)
-            cameraLauncher.launch(uri)
-        }
-        val files = darkBtn(Lang.t("btn_files"))
-        files.setOnClickListener { docLauncher.launch(arrayOf("image/*")) }
-        row.addView(cam, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        row.addView(files, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        box.addView(row)
+        box.addView(bigPhotoButtons(
+            onCamera = {
+                val dir = File(cacheDir, "camera").apply { mkdirs() }
+                cameraFile = File(dir, "photo_${System.currentTimeMillis()}.jpg")
+                val uri = FileProvider.getUriForFile(this, "$packageName.fileprovider", cameraFile!!)
+                cameraLauncher.launch(uri)
+            },
+            onFiles = { docLauncher.launch(arrayOf("image/*")) }
+        ))
         return box
     }
 
@@ -1685,10 +1730,11 @@ class MainActivity : AppCompatActivity() {
         }
 
         val qtyIn = input(Lang.t("field_qty"), numeric = true); c.addView(qtyIn)
-        val cityIn = input(Lang.t("field_city")); c.addView(cityIn)
+        // Field order (v1.0.11, owner): «الدولة» FIRST, «المدينة» directly under it.
         c.addView(tv(Lang.t("field_country"), 14f, true))
         val countryChoice = CountryChoice()
         c.addView(countryField(countryChoice))
+        val cityIn = input(Lang.t("field_city")); c.addView(cityIn)
         val descIn = input(Lang.t("field_desc")); c.addView(descIn)
         c.addView(photoRow())
 
@@ -1777,10 +1823,11 @@ class MainActivity : AppCompatActivity() {
         c.addView(tv(Lang.t("listing_type"), 14f, true))
         val typeSp = typeSpinner(); c.addView(typeSp)
         val qtyIn = input(Lang.t("order_qty"), numeric = true); c.addView(qtyIn)
-        val cityIn = input(Lang.t("field_city")); c.addView(cityIn)
+        // Field order (v1.0.11, owner): «الدولة» FIRST, «المدينة» directly under it.
         c.addView(tv(Lang.t("field_country"), 14f, true))
         val countryChoice = CountryChoice()
         c.addView(countryField(countryChoice))
+        val cityIn = input(Lang.t("field_city")); c.addView(cityIn)
         val targetIn = input(Lang.t("req_target"), numeric = true); c.addView(targetIn)
         c.addView(photoRow())
         val pub = goldBtn(Lang.t("publish_request"))
@@ -1817,6 +1864,7 @@ class MainActivity : AppCompatActivity() {
                 layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(200))
             }
             loadInto(iv, r.optString("image"))
+            makeSquare(iv) // square frame: the buyer's chosen crop shows exactly
             c.addView(iv)
         }
         c.addView(tv(typeLabel(r.optString("type")), 18f, true))
@@ -3836,6 +3884,7 @@ class MainActivity : AppCompatActivity() {
                             ViewGroup.LayoutParams.MATCH_PARENT, dp(220))
                     }
                     loadInto(shot, o.optString("proofImage"))
+                    makeSquare(shot) // square frame: the buyer's chosen crop shows exactly
                     c.addView(shot)
                 }
                 val confirm = goldBtn(Lang.t("admin_accept_release"))
