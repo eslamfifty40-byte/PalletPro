@@ -346,6 +346,41 @@ object Store {
         update("users", u.optString("id")) { it.put("role", role) }
     }
 
+    /**
+     * Profile editing (v1.0.10): display name, phone and profile photo
+     * live on the user record. The PHONE stays private by design: it is
+     * only ever surfaced to the counterparty of an order AFTER the admin
+     * confirmed the payment and the order was RELEASED (see the order
+     * card), and it is NEVER part of the public trust profile.
+     * Creates the record when an account-less session (e.g. the owner
+     * signing in with the admin password) saves a profile for the
+     * first time.
+     */
+    fun saveProfile(email: String, name: String, phone: String, photo: String) {
+        val u = findUser(email)
+        if (u != null) {
+            update("users", u.optString("id")) {
+                it.put("name", name).put("phone", phone).put("photo", photo)
+            }
+        } else {
+            add("users", JSONObject()
+                .put("name", name).put("email", email).put("phone", phone)
+                .put("photo", photo).put("role", ""))
+        }
+    }
+
+    /** Completed (RELEASED) deals where [email] was the SELLER —
+     *  shown on the public trust profile. */
+    fun completedSales(email: String): Int = all("orders").count {
+        it.optString("sellerEmail") == email && it.optString("status") == "RELEASED"
+    }
+
+    /** Completed (RELEASED) deals where [email] was the BUYER —
+     *  shown on the public trust profile. */
+    fun completedPurchases(email: String): Int = all("orders").count {
+        it.optString("buyerEmail") == email && it.optString("status") == "RELEASED"
+    }
+
     // ---------- previously used accounts (for the in-app Gmail picker) ----------
     fun rememberAccount(email: String) {
         if (email.isEmpty()) return

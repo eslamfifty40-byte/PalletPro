@@ -193,6 +193,63 @@ class MainActivity : AppCompatActivity() {
         return box
     }
 
+    // --- profile photo state (user's own avatar, Account tab) ---
+    private var profileImageRef: String = ""
+    private var profilePreview: ImageView? = null
+    private var profilePhotoStatus: TextView? = null
+    private var profileCameraFile: File? = null
+
+    private val profileCameraLauncher = registerForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
+        if (ok && profileCameraFile != null) {
+            profileImageRef = "file:" + profileCameraFile!!.absolutePath
+            profilePreview?.let { loadInto(it, profileImageRef) }
+            profilePhotoStatus?.text = Lang.t("photo_ok")
+        }
+    }
+
+    private val profileDocLauncher = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            try {
+                contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            } catch (e: Exception) { /* read permission may still work for session */ }
+            profileImageRef = uri.toString()
+            profilePreview?.let { loadInto(it, profileImageRef) }
+            profilePhotoStatus?.text = Lang.t("photo_ok")
+        }
+    }
+
+    /** Photo picker row for the EDIT-PROFILE dialog, prefilled with the
+     *  current avatar; unlike the add-form rows, [profileImageRef] starts
+     *  as the CURRENT photo so saving without picking keeps it. */
+    private fun profilePhotoRow(currentRef: String): View {
+        profileImageRef = currentRef
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        box.addView(tv(Lang.t("change_photo"), 14f, true))
+        profilePreview = ImageView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(150))
+            setBackgroundColor(Color.parseColor("#E8DCC3"))
+            scaleType = ImageView.ScaleType.CENTER_CROP
+        }
+        if (currentRef.isNotEmpty()) loadInto(profilePreview!!, currentRef)
+        box.addView(profilePreview)
+        profilePhotoStatus = tv("", 13f)
+        box.addView(profilePhotoStatus)
+        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val cam = darkBtn(Lang.t("btn_camera"))
+        cam.setOnClickListener {
+            val dir = File(cacheDir, "camera").apply { mkdirs() }
+            profileCameraFile = File(dir, "profile_${System.currentTimeMillis()}.jpg")
+            val uri = FileProvider.getUriForFile(this, "$packageName.fileprovider", profileCameraFile!!)
+            profileCameraLauncher.launch(uri)
+        }
+        val files = darkBtn(Lang.t("btn_files"))
+        files.setOnClickListener { profileDocLauncher.launch(arrayOf("image/*")) }
+        row.addView(cam, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        row.addView(files, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        box.addView(row)
+        return box
+    }
+
     // First-launch permission chain — each step continues whatever the
     // result (denial is graceful, the app keeps working):
     // notifications -> camera -> location -> files/media.
@@ -1173,7 +1230,17 @@ class MainActivity : AppCompatActivity() {
         c.addView(iv)
         c.addView(tv(l.optString("title"), 19f, true))
         c.addView(tv(typeLabel(l.optString("type")) + " · " + l.optString("city"), 14f))
-        c.addView(tv(Lang.t("seller") + ": " + l.optString("sellerName"), 14f))
+        // Seller name OPENS his PUBLIC TRUST PROFILE (v1.0.10):
+        // avatar, role and completed deal counts — no phone, no
+        // email, no contact button (anti-scam reputation check).
+        val sellerLine = tv(Lang.t("seller") + ": " + l.optString("sellerName"),
+            14f, true, Color.parseColor("#8A6800"))
+        sellerLine.isClickable = true
+        sellerLine.setOnClickListener {
+            showRaw(publicProfileView(
+                l.optString("sellerEmail"), l.optString("sellerName"), "trader"))
+        }
+        c.addView(sellerLine)
         c.addView(tv(Lang.t("available") + " " + l.optInt("qty"), 14f))
         if (l.optString("desc").isNotEmpty()) c.addView(tv(l.optString("desc"), 14f))
 
@@ -1191,6 +1258,11 @@ class MainActivity : AppCompatActivity() {
         if (me == null) {
             c.addView(tv(Lang.t("need_signin"), 14f, true, Color.parseColor("#C0392B")))
         } else if (me != l.optString("sellerEmail")) {
+            // CASH-ON-DELIVERY WARNING (v1.0.10) at the order
+            // placement area: never pay the GOODS price to the seller
+            // by bank transfer — cash on delivery is safer. (The app
+            // commission flow to the admin is separate and unchanged.)
+            c.addView(scamWarningView())
             // ---- order form: unit price follows the quantity tier automatically ----
             c.addView(tv(Lang.t("order_now"), 17f, true))
             val qtyInput = input(Lang.t("order_qty"), numeric = true)
@@ -1786,7 +1858,8 @@ class MainActivity : AppCompatActivity() {
      *    can never hit "account not found".
      * 2) Regular users — Gmail + password against their stored account.
      * After sign-in, a regular user with no role yet is asked ONCE
-     * (roleChoiceView); the role stays changeable in the Account tab.
+     * (roleChoiceView). The role is PERMANENT: v1.0.10 removed role
+     * switching entirely (the registration choice is final).
      */
     private fun attemptSignIn(email: String, pw: String) {
         if (!email.contains("@") || !email.contains(".")) {
@@ -1845,7 +1918,13 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    /** Post-login role choice — also used to CHANGE the role from Account. */
+    /**
+     * ONE-TIME role choice: shown only when an account still has NO
+     * role (post-login / post-verification). This is the registration
+     * choice — once picked it is PERMANENT; v1.0.10 removed the
+     * Account-tab «تغيير الدور» entry point, so this screen can never
+     * be reached again for an account that already has a role.
+     */
     private fun roleChoiceView(): View {
         val col = column()
         val c = card()
@@ -2122,6 +2201,157 @@ class MainActivity : AppCompatActivity() {
         return scrollOf(col)
     }
 
+    /**
+     * Round avatar for a user: his profile photo when he set one,
+     * otherwise a gold initial-letter disc with his name's first letter.
+     * Used on my own profile card and on the PUBLIC trust profile.
+     */
+    private fun avatarView(photoRef: String, name: String, sizeDp: Int): View {
+        if (photoRef.isNotEmpty()) {
+            val iv = ImageView(this).apply {
+                layoutParams = LinearLayout.LayoutParams(dp(sizeDp), dp(sizeDp))
+                clipToOutline = true
+                outlineProvider = object : android.view.ViewOutlineProvider() {
+                    override fun getOutline(view: View, outline: android.graphics.Outline) {
+                        outline.setOval(0, 0, view.width, view.height)
+                    }
+                }
+            }
+            loadInto(iv, photoRef)
+            return iv
+        }
+        return tv(name.trim().firstOrNull()?.toString() ?: "👤", sizeDp * 0.42f, true,
+            Color.parseColor("#F5D67B")).apply {
+            gravity = Gravity.CENTER
+            setPadding(0, 0, 0, 0)
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(Color.parseColor("#2A2118"))
+                setStroke(dp(1), Color.parseColor("#C99700"))
+            }
+            layoutParams = LinearLayout.LayoutParams(dp(sizeDp), dp(sizeDp))
+        }
+    }
+
+    /**
+     * CASH-ON-DELIVERY WARNING (v1.0.10, owner's exact intent): warns
+     * against paying the GOODS price to the seller by bank transfer —
+     * cash on delivery is safer. Shown on the listing detail (order
+     * placement area) and at the top of the released order chat. It is
+     * ONLY about the goods price between buyer and seller; the app
+     * commission is still paid to the ADMIN by transfer, as before —
+     * the wording never touches that flow.
+     */
+    private fun scamWarningView(): View {
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#FDECEA")); cornerRadius = dp(10).toFloat()
+                setStroke(dp(1), Color.parseColor("#C0392B"))
+            }
+            setPadding(dp(12), dp(8), dp(12), dp(8))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+                .apply { setMargins(0, dp(6), 0, dp(6)) }
+        }
+        box.addView(tv(Lang.t("scam_warning"), 13f, true, Color.parseColor("#C0392B")))
+        return box
+    }
+
+    /**
+     * EDIT-PROFILE dialog (v1.0.10): the signed-in user changes his
+     * profile PHOTO (camera/files), display NAME and PHONE number.
+     * Everything is stored on his account record (Store.saveProfile).
+     * The phone stays PRIVATE: it is never rendered on the public
+     * trust profile or anywhere public — the counterparty of an order
+     * sees it only after the admin confirmed the payment and the
+     * order was released (the order card's existing rule).
+     */
+    private fun showEditProfileDialog() {
+        val me = Store.sessionEmail ?: return
+        val record = Store.findUser(me)
+        val curPhoto = record?.optString("photo") ?: ""
+        val nameIn = input(Lang.t("field_name")).apply {
+            setText(record?.optString("name")?.takeIf { it.isNotEmpty() } ?: Store.sessionName ?: "")
+        }
+        val phoneIn = input(Lang.t("field_phone")).apply {
+            setText(record?.optString("phone") ?: "")
+            inputType = android.text.InputType.TYPE_CLASS_PHONE
+        }
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(22), dp(12), dp(22), dp(6))
+            addView(profilePhotoRow(curPhoto))
+            addView(nameIn)
+            addView(phoneIn)
+            addView(tv(Lang.t("phone_private_note"), 12f, false, Color.parseColor("#8A7B63")))
+        }
+        val dialog = AlertDialog.Builder(this)
+            .setTitle(Lang.t("edit_profile"))
+            .setView(box)
+            .setPositiveButton(Lang.t("btn_save"), null)
+            .setNegativeButton(Lang.t("btn_cancel"), null)
+            .create()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val name = nameIn.text.toString().trim()
+                if (name.isEmpty()) { toast(Lang.t("err_fields")); return@setOnClickListener }
+                Store.saveProfile(me, name, phoneIn.text.toString().trim(), profileImageRef)
+                Store.sessionName = name
+                toast(Lang.t("profile_saved"))
+                dialog.dismiss()
+                showTab("account")
+            }
+        }
+        dialog.show()
+    }
+
+    /**
+     * PUBLIC TRUST PROFILE (v1.0.10, anti-scam): a READ-ONLY page about
+     * another user — avatar, name, role, completed-sales count,
+     * completed-purchases count (RELEASED deals only) and member-since.
+     * Deliberately NO phone, NO email and NO contact/message button:
+     * contact stays exclusively through released orders and their chat,
+     * exactly as before. The point (owner's words): people can judge
+     * whether this person is real or a scammer before dealing with him.
+     */
+    private fun publicProfileView(email: String, fallbackName: String, fallbackRole: String): View {
+        val col = column()
+        val record = Store.findUser(email)
+        val name = record?.optString("name")?.takeIf { it.isNotEmpty() }
+            ?: fallbackName.ifEmpty { email.substringBefore("@") }
+        val roleKey = when {
+            Store.isAdminEmail(email) -> "role_admin"
+            record?.optString("role") == "trader" || fallbackRole == "trader" -> "role_trader"
+            record?.optString("role") == "buyer" || fallbackRole == "buyer" -> "role_buyer"
+            else -> "role_buyer"
+        }
+        col.addView(tv(Lang.t("profile_title"), 20f, true, Color.parseColor("#E8B923")))
+        val c = card()
+        val head = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+        }
+        head.addView(avatarView(record?.optString("photo") ?: "", name, 72))
+        val info = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            setPadding(dp(12), 0, 0, 0)
+        }
+        info.addView(tv(name, 19f, true))
+        info.addView(tv(Lang.t(roleKey), 14f, true, Color.parseColor("#8A6800")))
+        head.addView(info)
+        c.addView(head)
+        c.addView(tv(String.format(Lang.t("profile_sales"), Store.completedSales(email)), 15f, true))
+        c.addView(tv(String.format(Lang.t("profile_purchases"), Store.completedPurchases(email)), 15f, true))
+        val since = record?.optLong("ts") ?: 0L
+        if (since > 0) {
+            val fmt = java.text.SimpleDateFormat("dd/MM/yyyy")
+            c.addView(tv(String.format(Lang.t("profile_member_since"), fmt.format(java.util.Date(since))), 13f))
+        }
+        col.addView(c)
+        return scrollOf(col)
+    }
+
     // ---------------- account: Gmail sign-in + orders ----------------
     private fun accountView(): View {
         val col = column()
@@ -2132,8 +2362,9 @@ class MainActivity : AppCompatActivity() {
             //  - the admin is auto-detected (his Gmail + admin password,
             //    checked FIRST by attemptSignIn — no account needed);
             //  - regular users sign in with Gmail + password;
-            //  - a user's role (trader/buyer) is asked once AFTER sign-in
-            //    and stays changeable in the profile.
+            //  - a user's role (trader/buyer) is asked once, at
+            //    registration / first sign-in, and is PERMANENT —
+            //    there is no role switching anywhere (v1.0.10).
             // Two buttons: (a) big «تسجيل الدخول» for the typed credentials,
             // (b) «تسجيل الدخول بـ Gmail» opening the in-app account picker.
             val c = card()
@@ -2221,35 +2452,36 @@ class MainActivity : AppCompatActivity() {
                 ?.takeIf { it == "trader" || it == "buyer" }
         }
 
+        // PROFILE CARD (v1.0.10): avatar + name + email + role, with
+        // «تعديل الملف الشخصي» (photo / name / phone). The role is
+        // PERMANENT — chosen once at registration — so there is NO
+        // «تغيير الدور» button anywhere anymore (owner's decision).
+        // The account actions (sign out / update check / change
+        // password) live in the bottom stack, AFTER the orders.
+        val myRecord = Store.findUser(me)
         val profile = card()
-        profile.addView(tv(Store.sessionName ?: "", 18f, true))
-        profile.addView(tv(Lang.t("signed_as") + " " + me, 13f))
-        profile.addView(tv(when (Store.sessionRole) {
+        val pHead = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+        }
+        pHead.addView(avatarView(myRecord?.optString("photo") ?: "", Store.sessionName ?: "", 64))
+        val pInfo = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            setPadding(dp(12), 0, 0, 0)
+        }
+        pInfo.addView(tv(Store.sessionName ?: "", 18f, true))
+        pInfo.addView(tv(Lang.t("signed_as") + " " + me, 13f))
+        pInfo.addView(tv(when (Store.sessionRole) {
             "trader" -> Lang.t("role_trader")
             "admin" -> Lang.t("role_admin")
             "buyer" -> Lang.t("role_buyer")
             else -> Lang.t("choose_role_title")
         }, 13f))
-        // Role stays changeable here in the profile (admin excluded — his
-        // role is fixed). If no role is set yet, this is where it's asked.
-        if (Store.sessionRole != "admin") {
-            val chRole = darkBtn(Lang.t("change_role"))
-            chRole.setOnClickListener { showRaw(roleChoiceView()) }
-            profile.addView(chRole)
-            // Change password is a compact ACTION, not an always-open
-            // card (owner request, v1.0.9): the form lives in a dialog.
-            val pwBtn = darkBtn("🔑 " + Lang.t("change_pw_user"))
-            pwBtn.setOnClickListener { showChangePasswordDialog() }
-            profile.addView(pwBtn)
-        }
-        val out = darkBtn(Lang.t("btn_signout"))
-        out.setOnClickListener { Store.signOut(); showTab("account") }
-        profile.addView(out)
-        // Manual update check (v1.0.9): always reports visibly — dialog,
-        // «أنت على أحدث نسخة» or a failure toast. No silent path.
-        val updBtn = darkBtn(Lang.t("update_check_btn"))
-        updBtn.setOnClickListener { manualUpdateCheck(updBtn) }
-        profile.addView(updBtn)
+        pHead.addView(pInfo)
+        profile.addView(pHead)
+        val editProfileBtn = darkBtn(Lang.t("edit_profile"))
+        editProfileBtn.setOnClickListener { showEditProfileDialog() }
+        profile.addView(editProfileBtn)
         col.addView(profile)
 
         // OWNER ONLY: collected-commission totals are visible exclusively to
@@ -2281,6 +2513,27 @@ class MainActivity : AppCompatActivity() {
         }
         if (incoming.isEmpty()) col.addView(tv(Lang.t("no_orders"), 13f, false, Color.WHITE))
         incoming.reversed().forEach { col.addView(orderCard(it, mine = false)) }
+
+        // BOTTOM ACTION STACK (v1.0.10 — owner's exact order):
+        // 1) «تسجيل الخروج»  2) «التحقق من التحديثات»
+        // 3) «🔑 تغيير كلمة السر» — a DIALOG button only. The
+        // change-password form NEVER sits open in this tab; its single
+        // rendering path is showChangePasswordDialog().
+        val actions = card()
+        val out = darkBtn(Lang.t("btn_signout"))
+        out.setOnClickListener { Store.signOut(); showTab("account") }
+        actions.addView(out)
+        // Manual update check (v1.0.9): always reports visibly — dialog,
+        // «أنت على أحدث نسخة» or a failure toast. No silent path.
+        val updBtn = darkBtn(Lang.t("update_check_btn"))
+        updBtn.setOnClickListener { manualUpdateCheck(updBtn) }
+        actions.addView(updBtn)
+        if (Store.sessionRole != "admin") {
+            val pwBtn = darkBtn("🔑 " + Lang.t("change_pw_user"))
+            pwBtn.setOnClickListener { showChangePasswordDialog() }
+            actions.addView(pwBtn)
+        }
+        col.addView(actions)
         return scrollOf(col)
     }
 
@@ -2345,10 +2598,25 @@ class MainActivity : AppCompatActivity() {
             status == "RELEASED" -> {
                 c.addView(tv(Lang.t("status_released"), 13f, true, Color.parseColor("#1E8449")))
                 if (mine) {
-                    c.addView(tv(Lang.t("contact_seller") + " " + o.optString("sellerName") + " (" + o.optString("sellerEmail") + ")", 13f, true))
+                    // Tapping the counterparty's name opens his PUBLIC
+                    // TRUST PROFILE (v1.0.10) — reputation counts only;
+                    // the profile itself shows no phone/email.
+                    val sellerContact = tv(Lang.t("contact_seller") + " " + o.optString("sellerName") + " (" + o.optString("sellerEmail") + ")", 13f, true)
+                    sellerContact.isClickable = true
+                    sellerContact.setOnClickListener {
+                        showRaw(publicProfileView(
+                            o.optString("sellerEmail"), o.optString("sellerName"), "trader"))
+                    }
+                    c.addView(sellerContact)
                     c.addView(chatButton(o))
                 } else {
-                    c.addView(tv(Lang.t("contact_buyer") + " " + o.optString("buyerName") + " (" + o.optString("buyerEmail") + ")", 13f, true))
+                    val buyerContact = tv(Lang.t("contact_buyer") + " " + o.optString("buyerName") + " (" + o.optString("buyerEmail") + ")", 13f, true)
+                    buyerContact.isClickable = true
+                    buyerContact.setOnClickListener {
+                        showRaw(publicProfileView(
+                            o.optString("buyerEmail"), o.optString("buyerName"), "buyer"))
+                    }
+                    c.addView(buyerContact)
                     if (o.optString("buyerPhone").isNotEmpty()) {
                         c.addView(tv(Lang.t("field_phone") + ": " + o.optString("buyerPhone"), 13f, true))
                     }
@@ -2510,6 +2778,10 @@ class MainActivity : AppCompatActivity() {
         head.addView(tv(Lang.t("chat_title") + " — " + o.optString("title"), 16f, true))
         head.addView(tv(
             (if (iAmBuyer) Lang.t("seller") else Lang.t("buyer")) + ": " + otherName, 13f))
+        // CASH-ON-DELIVERY WARNING (v1.0.10) at the top of the chat:
+        // the goods price is safest paid in cash on delivery — never
+        // by bank transfer to the seller.
+        head.addView(scamWarningView())
         root.addView(head)
 
         // ---- message bubbles: mine pushed to the END side, theirs to
