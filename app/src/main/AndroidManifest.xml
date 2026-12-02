@@ -44,6 +44,11 @@
             android:exported="false"
             android:permission="android.permission.BIND_JOB_SERVICE" />
 
+        <!-- Buyer's promised-transfer reminder alarm (v1.0.16 Part D) -->
+        <receiver
+            android:name=".PayReminderReceiver"
+            android:exported="false" />
+
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.fileprovider"

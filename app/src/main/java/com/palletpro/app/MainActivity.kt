@@ -1,7 +1,9 @@
 package com.palletpro.app
 
 import android.Manifest
+import android.app.AlarmManager
 import android.app.AlertDialog
+import android.app.PendingIntent
 import android.location.Geocoder
 import android.location.LocationManager
 import android.app.Notification
@@ -42,6 +44,7 @@ import android.widget.ScrollView
 import android.widget.SeekBar
 import android.widget.Spinner
 import android.widget.TextView
+import android.widget.TimePicker
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
@@ -3426,6 +3429,10 @@ class MainActivity : AppCompatActivity() {
         c.addView(tv(
             o.optInt("qty").toString() + " × " + money(o.optDouble("unitPrice")) + " = " + money(o.optDouble("total")), 13f))
         val status = o.optString("status")
+        // The proof form's transaction field, captured so the
+        // transfer-status reply («✓ تم التحويل») can shortcut the
+        // buyer straight into it (v1.0.16 Part D).
+        var proofTxnField: EditText? = null
         when {
             status == "RELEASED" -> {
                 c.addView(tv(Lang.t("status_released"), 13f, true, Color.parseColor("#1E8449")))
@@ -3511,9 +3518,38 @@ class MainActivity : AppCompatActivity() {
                         12f))
                 }
                 c.addView(tv(Lang.t("pay_instructions_send"), 12f, true, Color.parseColor("#C0392B")))
+                // ---- transfer-status reply (v1.0.16 Part D): the
+                // buyer answers the admin's payment message right here
+                // — transferred / not transferred / promised at a time.
+                // The same dialog is also offered on the payment
+                // notification itself (notifications tab). ----
+                c.addView(tv(Lang.t("pay_reply_btn"), 15f, true))
+                val replyLine = tv("", 13f, true, Color.parseColor("#1E8449"))
+                val refreshReplyLine = {
+                    val f = Store.find("orders", o.optString("id")) ?: o
+                    val t = payReplyText(f)
+                    replyLine.text = if (t.isEmpty()) "" else
+                        String.format(Lang.t("pay_reply_current"), t)
+                    replyLine.visibility = if (t.isEmpty()) View.GONE else View.VISIBLE
+                }
+                refreshReplyLine()
+                c.addView(replyLine)
+                val replyBtn = darkBtn(Lang.t("pay_reply_btn"))
+                replyBtn.setOnClickListener {
+                    showPayReplyDialog(o) { reply ->
+                        refreshReplyLine()
+                        if (reply == "PAID") {
+                            // Shortcut: «تم التحويل» drops him straight
+                            // into the proof form below.
+                            toast(Lang.t("pay_reply_goto_proof"))
+                            proofTxnField?.requestFocus()
+                        }
+                    }
+                }
+                c.addView(replyBtn)
                 // ---- proof submission form ----
                 c.addView(tv(Lang.t("proof_title"), 15f, true))
-                val txnIn = input(Lang.t("proof_txn")); c.addView(txnIn)
+                val txnIn = input(Lang.t("proof_txn")); proofTxnField = txnIn; c.addView(txnIn)
                 val payerIn = input(Lang.t("proof_payer")).apply { setText(o.optString("buyerName")) }
                 c.addView(payerIn)
                 val fromIn = input(Lang.t("proof_from")); c.addView(fromIn)
@@ -3534,6 +3570,9 @@ class MainActivity : AppCompatActivity() {
                         it.put("proofFrom", from).put("proofImage", shot)
                         it.remove("adminComment")
                     }
+                    // Proof sent: a promised-transfer reminder (if any)
+                    // has served its purpose — cancel it.
+                    cancelPayReminder(o.optString("id"))
                     Store.notify("ADMIN", Lang.t("n_admin_proof") + " " + o.optString("title"))
                     // Owner email (amounts allowed — owner only): proof to review.
                     Mailer.notifyOwner(
@@ -3561,6 +3600,136 @@ class MainActivity : AppCompatActivity() {
             else -> c.addView(tv(Lang.t("contact_locked"), 12f))
         }
         return c
+    }
+
+    // ---------------- buyer transfer-status reply (v1.0.16 Part D) ----
+    // While his order is PAYMENT_REQUESTED, the buyer can answer the
+    // admin's payment-accounts message with «حالة التحويل»: transferred,
+    // not transferred, or promised at a chosen time. The reply is stored
+    // on the order, shown on the admin's order card, sent to the ADMIN
+    // as a notification (+ owner email), and a promised time schedules
+    // a device-local reminder for the buyer himself. This is a reply
+    // TO THE ADMIN about the commission — never a buyer<->seller
+    // channel (Part D1: no side contact exists outside the per-order
+    // post-release chat; verified — the only wa.me link in the app is
+    // the owner's own developer nav item, chatButton is only ever
+    // added on RELEASED cards, and the trust profile has no contact
+    // affordance).
+
+    /** Display text for the buyer's stored transfer-status reply. */
+    private fun payReplyText(o: JSONObject): String = when (o.optString("payReply")) {
+        "PAID" -> Lang.t("pay_reply_val_paid")
+        "NOT_PAID" -> Lang.t("pay_reply_val_notpaid")
+        "PROMISED" -> String.format(Lang.t("pay_reply_val_promised"), o.optString("payReplyTime"))
+        else -> ""
+    }
+
+    private fun payReminderIntent(orderId: String): PendingIntent {
+        val intent = Intent(this, PayReminderReceiver::class.java).apply {
+            action = "com.palletpro.app.PAY_REMINDER"
+            putExtra("orderId", orderId)
+        }
+        return PendingIntent.getBroadcast(this, orderId.hashCode(), intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+    }
+
+    /** Best-effort device-local reminder at the promised time: an
+     *  inexact alarm (no exact-alarm permission requested). Promising
+     *  again replaces the previous alarm because the PendingIntent
+     *  identity (order id) is stable. */
+    private fun schedulePayReminder(orderId: String, atMillis: Long) {
+        try {
+            val am = getSystemService(AlarmManager::class.java) ?: return
+            am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, atMillis, payReminderIntent(orderId))
+        } catch (e: Exception) { /* best-effort: the reply itself is already stored */ }
+    }
+
+    private fun cancelPayReminder(orderId: String) {
+        try {
+            val am = getSystemService(AlarmManager::class.java) ?: return
+            am.cancel(payReminderIntent(orderId))
+        } catch (e: Exception) { /* best-effort */ }
+    }
+
+    /** Stores the buyer's reply on the order, (re)schedules or cancels
+     *  his promise reminder, and reports the reply to the ADMIN
+     *  (in-app notification + owner email, like every deal event). */
+    private fun setPayReply(o: JSONObject, reply: String, timeStr: String, atMillis: Long) {
+        val oid = o.optString("id")
+        Store.update("orders", oid) {
+            it.put("payReply", reply)
+            it.put("payReplyTime", timeStr)
+            it.put("payReplyAt", atMillis)
+        }
+        if (reply == "PROMISED" && atMillis > System.currentTimeMillis()) {
+            schedulePayReminder(oid, atMillis)
+        } else {
+            cancelPayReminder(oid)
+        }
+        val statusText = when (reply) {
+            "PAID" -> Lang.t("pay_reply_val_paid")
+            "NOT_PAID" -> Lang.t("pay_reply_val_notpaid")
+            else -> String.format(Lang.t("pay_reply_val_promised"), timeStr)
+        }
+        Store.notify("ADMIN",
+            Lang.t("n_pay_reply_title") + " — " + o.optString("title") + "\n" +
+                o.optString("buyerName") + ": " + statusText)
+        Mailer.notifyOwner(
+            "PALLET PRO — Buyer transfer status",
+            "Order: ${o.optString("title")}\n" +
+                "Buyer: ${o.optString("buyerName")} (${o.optString("buyerEmail")})\n" +
+                "Transfer status: $statusText")
+        toast(Lang.t("pay_reply_saved"))
+    }
+
+    /** The «حالة التحويل» reply dialog — the buyer's three choices
+     *  while his order is PAYMENT_REQUESTED. [onReply] receives the
+     *  stored reply kind ("PAID" / "NOT_PAID" / "PROMISED"). */
+    private fun showPayReplyDialog(o: JSONObject, onReply: (String) -> Unit) {
+        val items = arrayOf(
+            Lang.t("pay_reply_paid"), Lang.t("pay_reply_notpaid"), Lang.t("pay_reply_promised"))
+        AlertDialog.Builder(this)
+            .setTitle(Lang.t("pay_reply_btn"))
+            .setItems(items) { _, which ->
+                when (which) {
+                    0 -> { setPayReply(o, "PAID", "", 0L); onReply("PAID") }
+                    1 -> { setPayReply(o, "NOT_PAID", "", 0L); onReply("NOT_PAID") }
+                    else -> showPromiseTimePicker(o, onReply)
+                }
+            }
+            .setNegativeButton(Lang.t("btn_cancel"), null)
+            .show()
+    }
+
+    /** «🕐 سيتم التحويل في الساعة…»: a 24-hour time picker for the
+     *  promised transfer time; a time already past today rolls to
+     *  tomorrow so the reminder can still fire. */
+    private fun showPromiseTimePicker(o: JSONObject, onReply: (String) -> Unit) {
+        val now = java.util.Calendar.getInstance()
+        val picker = TimePicker(this).apply {
+            setIs24HourView(true)
+            hour = now.get(java.util.Calendar.HOUR_OF_DAY)
+            minute = now.get(java.util.Calendar.MINUTE)
+        }
+        AlertDialog.Builder(this)
+            .setTitle(Lang.t("pay_reply_pick_time"))
+            .setView(picker)
+            .setPositiveButton(Lang.t("btn_save")) { _, _ ->
+                val cal = java.util.Calendar.getInstance().apply {
+                    set(java.util.Calendar.HOUR_OF_DAY, picker.hour)
+                    set(java.util.Calendar.MINUTE, picker.minute)
+                    set(java.util.Calendar.SECOND, 0)
+                    set(java.util.Calendar.MILLISECOND, 0)
+                }
+                if (cal.timeInMillis <= System.currentTimeMillis()) {
+                    cal.add(java.util.Calendar.DAY_OF_YEAR, 1)
+                }
+                val timeStr = String.format(java.util.Locale.US, "%02d:%02d", picker.hour, picker.minute)
+                setPayReply(o, "PROMISED", timeStr, cal.timeInMillis)
+                onReply("PROMISED")
+            }
+            .setNegativeButton(Lang.t("btn_cancel"), null)
+            .show()
     }
 
     /**
@@ -4203,6 +4372,13 @@ class MainActivity : AppCompatActivity() {
         if (details.isNotEmpty()) {
             c.addView(tv(Lang.t("buyer_details") + details.toString(), 12f))
         }
+        // The buyer's transfer-status reply (v1.0.16 Part D): «المشتري:
+        // سيتم التحويل 14:30» — visible here as soon as he answers,
+        // alongside the ADMIN notification he triggers.
+        if (o.optString("payReply").isNotEmpty()) {
+            c.addView(tv(String.format(Lang.t("pay_reply_admin_label"), payReplyText(o)),
+                13f, true, Color.parseColor("#1E8449")))
+        }
         fun cancelBtn(): Button {
             val b = darkBtn(Lang.t("btn_cancel_order"))
             b.setOnClickListener {
@@ -4274,7 +4450,8 @@ class MainActivity : AppCompatActivity() {
                             Store.notify(o.optString("buyerEmail"),
                                 Lang.t("n_payment_request") + " " + o.optString("title") + "\n" +
                                     String.format(Lang.t("pay_instructions_full"), money(o.optDouble("commission"))) +
-                                    "\n" + payInfo + "\n" + Lang.t("pay_instructions_send"))
+                                    "\n" + payInfo + "\n" + Lang.t("pay_instructions_send"),
+                                o.optString("id"), "PAYMENT_REQUEST")
                             pushSystemNotification("PALLET PRO", Lang.t("n_payment_request") + " " + o.optString("title"))
                             toast(Lang.t("saved_msg"))
                             showTab("account")
@@ -4760,6 +4937,24 @@ class MainActivity : AppCompatActivity() {
             } else {
                 c.addView(tv(n.optString("text"), 14f))
                 c.addView(tv(dateText, 11f))
+                // PAYMENT-REQUEST notifications carry the «حالة
+                // التحويل» reply control on the notification itself
+                // (v1.0.16 Part D): while MY order is still
+                // PAYMENT_REQUESTED, the button opens the same reply
+                // dialog as my order card. It disappears with the
+                // state — once proof is submitted it no longer shows.
+                val oid = n.optString("orderId")
+                if (n.optString("kind") == "PAYMENT_REQUEST" && oid.isNotEmpty() && me != null) {
+                    val ord = Store.find("orders", oid)
+                    if (ord != null && ord.optString("status") == "PAYMENT_REQUESTED" &&
+                        ord.optString("buyerEmail") == me) {
+                        val rb = goldBtn(Lang.t("pay_reply_btn"))
+                        rb.setOnClickListener {
+                            showPayReplyDialog(ord) { showTab("notifs") }
+                        }
+                        c.addView(rb)
+                    }
+                }
             }
             col.addView(c)
         }

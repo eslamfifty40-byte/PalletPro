@@ -515,8 +515,15 @@ object Store {
 
     // ---------- notifications ----------
     /** Broadcast = target "ALL" (every client sees it). Read state is per user. */
-    fun notify(target: String, text: String) {
-        add("notifications", JSONObject().put("target", target).put("text", text))
+    fun notify(target: String, text: String, orderId: String = "", kind: String = "") {
+        val n = JSONObject().put("target", target).put("text", text)
+        // Optional deep-link payload (v1.0.16 Part D): the payment-request
+        // notification carries its order id + kind so the notifications
+        // tab can render the «حالة التحويل» reply control on it while
+        // the order is still PAYMENT_REQUESTED.
+        if (orderId.isNotEmpty()) n.put("orderId", orderId)
+        if (kind.isNotEmpty()) n.put("kind", kind)
+        add("notifications", n)
     }
 
     fun notificationsFor(email: String?): List<JSONObject> {
