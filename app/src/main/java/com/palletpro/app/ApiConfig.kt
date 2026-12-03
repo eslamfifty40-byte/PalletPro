@@ -25,6 +25,19 @@ object ApiConfig {
     const val COMMISSION_RATE = 0.10
 
     /**
+     * THE one commission rule (owner, «البونص … على ألف مية»): exactly
+     * 10% of the deal total — €100 per €1000 — rounded to WHOLE euros
+     * (€999 → €100, €155 → €16). Every order-creation site computes
+     * the commission through here and stores the result on the order;
+     * every display (buyer payment instructions, admin cards and
+     * confirmation dialogs, profit totals, deal emails) reads that
+     * stored value, so the figure is identical everywhere. Never
+     * open-code the rate or the rounding elsewhere.
+     */
+    fun commissionFor(total: Double): Double =
+        Math.round(total * COMMISSION_RATE).toDouble()
+
+    /**
      * The app owner's account (Ahmed Hamdan Mohamed Moussa Shoaib). PRIVACY RULE: collected-commission
      * totals / owner earnings are shown ONLY to this account — never to
      * traders or buyers.

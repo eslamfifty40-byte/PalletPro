@@ -915,25 +915,22 @@ class MainActivity : AppCompatActivity() {
         } catch (e: Exception) { /* location is optional */ }
     }
 
-    /** Country of a Geo-table city (the table is France-first; its
-     *  non-French sections are Belgium/Germany/Netherlands/Italy/
-     *  Spain/Egypt). Used by the add-form location fill. */
-    private fun tableCountryForCity(city: String): String = when (city) {
-        "Brussels", "Antwerp", "Ghent", "Liège" -> "Belgium"
-        "Berlin", "Munich", "Hamburg", "Frankfurt", "Cologne", "Düsseldorf", "Stuttgart" -> "Germany"
-        "Amsterdam", "Rotterdam", "Utrecht", "Eindhoven", "The Hague" -> "Netherlands"
-        "Rome", "Milan", "Turin", "Naples", "Bologna" -> "Italy"
-        "Madrid", "Barcelona", "Valencia", "Seville", "Bilbao" -> "Spain"
-        "Cairo", "Alexandria", "Giza", "Mansoura", "Tanta" -> "Egypt"
-        else -> "France"
-    }
+    /** Country of a known city: the [CityData] dataset reverse
+     *  lookup (v1.0.19 — covers every dataset city, not just the old
+     *  hand-listed few); France remains the fallback for unknown
+     *  cities, matching the app's France-first data convention. Used
+     *  by the add-form location fill. */
+    private fun tableCountryForCity(city: String): String =
+        CityData.countryForCity(city) ?: "France"
 
     /** «📍 استخدام موقعي الحالي» button for the add-listing /
      *  add-request forms (owner request): one tap fills the country
-     *  and the city from the device's detected location. */
-    private fun myLocationButton(choice: CountryChoice, countryBtn: Button, cityIn: EditText): Button {
+     *  and the city from the device's detected location. The city is
+     *  delivered through [onCity] so the form can refresh its
+     *  country→city cascade field against the filled country. */
+    private fun myLocationButton(choice: CountryChoice, countryBtn: Button, onCity: (String) -> Unit): Button {
         val b = darkBtn(Lang.t("use_my_location"))
-        b.setOnClickListener { fillFromMyLocation(choice, countryBtn, cityIn) }
+        b.setOnClickListener { fillFromMyLocation(choice, countryBtn, onCity) }
         return b
     }
 
@@ -946,7 +943,7 @@ class MainActivity : AppCompatActivity() {
      * (permission missing, no fix yet), a clear toast says so and
      * manual entry is left untouched.
      */
-    private fun fillFromMyLocation(choice: CountryChoice, countryBtn: Button, cityIn: EditText) {
+    private fun fillFromMyLocation(choice: CountryChoice, countryBtn: Button, onCity: (String) -> Unit) {
         if (!hasPerm(Manifest.permission.ACCESS_FINE_LOCATION) &&
             !hasPerm(Manifest.permission.ACCESS_COARSE_LOCATION)) {
             toast(Lang.t("location_unavailable"))
@@ -991,12 +988,15 @@ class MainActivity : AppCompatActivity() {
                     toast(Lang.t("location_unavailable"))
                     return@runOnUiThread
                 }
-                cityIn.setText(city)
-                Store.userCity = city
+                // Country FIRST, then the city: the form's cascade
+                // field rebuilds against the filled country before the
+                // city lands in it (v1.0.19).
                 if (country != null) {
                     choice.canonical = country
                     countryBtn.text = "🌍 " + countryDisplayName(country)
                 }
+                Store.userCity = city
+                onCity(city)
                 toast(Lang.t("my_city") + " " + city)
             }
         }.start()
@@ -1903,16 +1903,190 @@ class MainActivity : AppCompatActivity() {
 
     /** Country field for the add-listing / add-request forms: a button
      *  showing the chosen country (localized) that opens the FULL
-     *  country list — the same picker as the scope selector. */
-    private fun countryField(choice: CountryChoice): View {
+     *  country list — the same picker as the scope selector.
+     *  [onChanged] fires when a DIFFERENT country is picked, so the
+     *  form can clear and rebuild its city field (v1.0.19 cascade:
+     *  changing the country replaces the city list). */
+    private fun countryField(choice: CountryChoice, onChanged: () -> Unit = {}): View {
         val btn = darkBtn("🌍 " + countryDisplayName(choice.canonical))
         btn.setOnClickListener {
             openCountryPicker(includeAll = false, onPick = { picked ->
+                val changed = !picked.equals(choice.canonical, ignoreCase = true)
                 choice.canonical = picked
                 btn.text = "🌍 " + countryDisplayName(picked)
+                if (changed) onChanged()
             })
         }
         return btn
+    }
+
+    /** City field state for the forms: the CANONICAL city name as
+     *  stored on the listing/request ("" = not chosen yet). */
+    private class CityChoice(var name: String = "")
+
+    /** Display label for a dataset city in the current UI language:
+     *  the Arabic name in Arabic UI when one exists, else canonical. */
+    private fun cityLabel(city: CityData.City): String =
+        if (Lang.code == "ar" && city.ar.isNotEmpty()) city.ar else city.name
+
+    /** What a form's city button shows: the chosen city's label, or
+     *  the «اختر المدينة» hint while nothing is chosen. A chosen value
+     *  outside the dataset (filled from the device location) shows
+     *  as-is. */
+    private fun cityChoiceLabel(country: String, choice: CityChoice): String {
+        if (choice.name.isBlank()) return "🏙 " + Lang.t("choose_city")
+        val c = CityData.find(country, choice.name)
+        return "🏙 " + (c?.let { cityLabel(it) } ?: choice.name)
+    }
+
+    /**
+     * The CITY picker (v1.0.19): a searchable dialog fed ONLY by the
+     * selected country's [CityData] list — France shows French cities,
+     * Germany German ones, Egypt Egyptian ones (incl. the Greater
+     * Cairo districts). With [includeAll] the first row is «كل المدن»,
+     * reporting "" (no city filter). [extraCities] are raw stored
+     * names appended after the dataset (the FILTER passes cities
+     * actually present in this country's data but missing from the
+     * dataset, so legacy free-text listings stay filterable — never
+     * another country's cities). [onPick] receives the CANONICAL name
+     * for dataset rows, or the raw stored name for extra rows.
+     */
+    private fun openCityPicker(
+        country: String,
+        includeAll: Boolean,
+        extraCities: List<String> = emptyList(),
+        onPick: (String) -> Unit
+    ) {
+        val dataset = CityData.citiesFor(country) ?: emptyList()
+        val datasetNames = dataset.map { it.name.lowercase() }.toSet()
+        val extras = extraCities
+            .filter { it.isNotBlank() && it.lowercase() !in datasetNames }
+            .distinctBy { it.lowercase() }.sorted()
+        // Rows: (value reported on pick, label shown)
+        val allRows: List<Pair<String, String>> =
+            dataset.map { it.name to cityLabel(it) } +
+                extras.map { it to it }
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Color.WHITE)
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+        }
+        val search = input(Lang.t("city_search"))
+        box.addView(search)
+        val listView = android.widget.ListView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(380))
+        }
+        box.addView(listView)
+        var filtered: List<Pair<String, String>> = allRows
+        fun labels(): List<String> =
+            (if (includeAll) listOf(Lang.t("all_cities")) else emptyList()) +
+                filtered.map { it.second }
+        val adapter = object : ArrayAdapter<String>(
+            this, android.R.layout.simple_list_item_1, mutableListOf<String>()) {
+            override fun getView(pos: Int, convert: View?, parent: ViewGroup): View {
+                val v = super.getView(pos, convert, parent) as TextView
+                v.setTextColor(Color.parseColor("#1D1710"))
+                v.textSize = 15f
+                v.setPadding(dp(10), dp(10), dp(10), dp(10))
+                return v
+            }
+        }
+        adapter.addAll(labels())
+        listView.adapter = adapter
+        val dialog = AlertDialog.Builder(this)
+            .setTitle(Lang.t("field_city"))
+            .setView(box)
+            .setNegativeButton(Lang.t("btn_cancel"), null)
+            .create()
+        listView.setOnItemClickListener { _, _, pos, _ ->
+            val value = if (includeAll) {
+                if (pos == 0) "" else filtered[pos - 1].first
+            } else filtered[pos].first
+            dialog.dismiss()
+            onPick(value)
+        }
+        search.addTextChangedListener(object : TextWatcher {
+            override fun afterTextChanged(s: Editable?) {
+                val q = s?.toString()?.trim()?.lowercase() ?: ""
+                filtered = if (q.isEmpty()) allRows else allRows.filter { row ->
+                    row.first.lowercase().contains(q) || row.second.lowercase().contains(q) ||
+                        (CityData.find(country, row.first)?.ar?.lowercase()?.contains(q) == true)
+                }
+                adapter.clear(); adapter.addAll(labels()); adapter.notifyDataSetChanged()
+            }
+            override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, n: Int) {}
+            override fun onTextChanged(s: CharSequence?, a: Int, b: Int, n: Int) {}
+        })
+        dialog.show()
+    }
+
+    /**
+     * Builds the city field for [country] into [slot] (v1.0.19
+     * cascade): a picker BUTTON when the country has a dataset; a
+     * free-text input when it has none (the pre-v1.0.19 behavior —
+     * never another country's list). The caller rebuilds the slot
+     * whenever the country changes, after clearing the choice.
+     */
+    private fun buildCityField(slot: LinearLayout, country: String, choice: CityChoice) {
+        slot.removeAllViews()
+        if (CityData.citiesFor(country) == null) {
+            val inp = input(Lang.t("field_city"))
+            inp.setText(choice.name)
+            inp.addTextChangedListener(object : TextWatcher {
+                override fun afterTextChanged(s: Editable?) {
+                    choice.name = s?.toString() ?: ""
+                }
+                override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, n: Int) {}
+                override fun onTextChanged(s: CharSequence?, a: Int, b: Int, n: Int) {}
+            })
+            slot.addView(inp)
+        } else {
+            val btn = darkBtn(cityChoiceLabel(country, choice))
+            btn.setOnClickListener {
+                openCityPicker(country, includeAll = false) { picked ->
+                    choice.name = picked
+                    btn.text = cityChoiceLabel(country, choice)
+                }
+            }
+            slot.addView(btn)
+        }
+    }
+
+    /** True when a stored item country belongs to [filterCountry]:
+     *  France matches the app's France convention (empty = France,
+     *  any France spelling); other countries compare through the
+     *  alias-resolving canonical form. */
+    private fun itemInCountry(itemCountry: String, filterCountry: String): Boolean {
+        if (Geo.isFrance(filterCountry)) return Geo.isFrance(itemCountry)
+        if (itemCountry.isBlank()) return false
+        return CityData.canonicalCountry(itemCountry)
+            .equals(CityData.canonicalCountry(filterCountry), ignoreCase = true)
+    }
+
+    /** True when an item's stored city matches the active city
+     *  filter: exact (case-insensitive), or the same dataset city via
+     *  its canonical/Arabic name pair — a listing stored as «مدينة
+     *  نصر» still matches the «Nasr City» filter and vice versa. */
+    private fun cityMatchesFilter(itemCity: String, filter: String, country: String): Boolean {
+        if (itemCity.equals(filter, ignoreCase = true)) return true
+        val fc = CityData.find(country, filter) ?: return false
+        if (itemCity.equals(fc.name, ignoreCase = true)) return true
+        if (fc.ar.isNotEmpty() && itemCity.equals(fc.ar, ignoreCase = true)) return true
+        val ic = CityData.find(country, itemCity) ?: return false
+        return ic.name.equals(fc.name, ignoreCase = true)
+    }
+
+    /** The country the city filter currently applies to: France in
+     *  the France scope, the picked country under «الكل», or null
+     *  when no single country is in force (near-me / كل الدول) — in
+     *  which case there is no city filter at all. */
+    private fun filterCountryForScope(): String? = when {
+        Store.locationScope == "france" -> "France"
+        Store.locationScope == "all" && Store.scopeCountry.isNotEmpty() ->
+            if (Geo.isFrance(Store.scopeCountry)) "France"
+            else CityData.canonicalCountry(Store.scopeCountry)
+        else -> null
     }
 
     /**
@@ -1924,8 +2098,10 @@ class MainActivity : AppCompatActivity() {
      *    picking a country filters both tabs to it and the chip under
      *    the selector shows that country's name (tapping the chip
      *    reopens the list). There is NO standalone «دول أخرى» option.
-     *  - In the France scope only, the city selector (All France or one
-     *    city) appears under it.
+     *  - Under any single-country scope (France, or a picked country),
+     *    the CITY filter appears under it: «كل المدن» or one city from
+     *    THAT country's dataset only (v1.0.19 cascade). The third
+     *    scope entry always reads «الكل» itself (v1.0.19).
      * NEAR-ME IS THE DEFAULT VIEW: whenever the user's location is known,
      * the lists open sorted nearest-first in every scope.
      */
@@ -1933,11 +2109,11 @@ class MainActivity : AppCompatActivity() {
         val box = card()
         box.addView(tv(Lang.t("location_scope"), 14f, true))
         val scopeKeys = listOf("near", "france", "all")
-        // Under «الكل» with a specific country chosen, the third entry
-        // itself shows THAT country's name.
-        val allLabel = if (Store.locationScope == "all" && Store.scopeCountry.isNotEmpty())
-            countryDisplayName(Store.scopeCountry) else Lang.t("scope_all")
-        val scopeLabels = listOf(Lang.t("scope_near"), Lang.t("scope_france"), allLabel)
+        // The third entry ALWAYS reads «الكل» (v1.0.19, owner report:
+        // substituting the picked country's name into this slot made
+        // «الكل» itself seem to disappear from the flow). The chosen
+        // country is shown by the chip under the selector instead.
+        val scopeLabels = listOf(Lang.t("scope_near"), Lang.t("scope_france"), Lang.t("scope_all"))
         val scopeSp = styledSpinner(scopeLabels)
         scopeSp.setSelection(scopeKeys.indexOf(Store.locationScope).coerceAtLeast(0))
         scopeSp.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
@@ -1951,6 +2127,10 @@ class MainActivity : AppCompatActivity() {
                     if (Store.locationScope != "all") openScopeCountryPicker(tab)
                 } else if (chosen != Store.locationScope) {
                     Store.locationScope = chosen
+                    // A city filter belongs to ONE country: switching
+                    // scope drops it, so a German city can never hide
+                    // the France board (and vice versa).
+                    Store.cityFilter = ""
                     showTab(tab)
                 }
             }
@@ -1971,27 +2151,35 @@ class MainActivity : AppCompatActivity() {
         if (Store.userCity.isNotEmpty()) {
             box.addView(tv(Lang.t("my_city") + " " + Store.userCity, 12f, false, Color.parseColor("#1E8449")))
         }
-        if (Store.locationScope == "france") {
+        // CITY FILTER (v1.0.19 cascade): shown whenever ONE country is
+        // in force — France scope, or a specific country under «الكل».
+        // The picker is fed by THAT country's dataset only (the old
+        // spinner mixed the whole Geo table — Brussels and Berlin
+        // under «فرنسا» — which is exactly what the owner reported),
+        // with «كل المدن» on top. Cities present in this country's
+        // data but missing from the dataset ride along as extra rows
+        // so legacy listings stay filterable.
+        val filterCountry = filterCountryForScope()
+        if (filterCountry != null) {
             box.addView(tv(Lang.t("city_filter"), 14f, true))
-            val cities = (Geo.cities.keys +
-                Store.all("listings").map { it.optString("city") } +
-                Store.all("requests").map { it.optString("city") })
-                .filter { it.isNotEmpty() }.distinctBy { it.lowercase() }.sorted()
-            val values = listOf("") + cities
-            val labels = listOf(Lang.t("all_france")) + cities
-            val sp = styledSpinner(labels)
-            sp.setSelection(values.indexOfFirst { it.equals(Store.cityFilter, ignoreCase = true) }.coerceAtLeast(0))
-            sp.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
-                override fun onItemSelected(parent: AdapterView<*>?, v: View?, pos: Int, id: Long) {
-                    val chosen = values[pos]
-                    if (!chosen.equals(Store.cityFilter, ignoreCase = true)) {
-                        Store.cityFilter = chosen
+            val current = Store.cityFilter
+            val btnLabel = if (current.isEmpty()) Lang.t("all_cities") else {
+                val c = CityData.find(filterCountry, current)
+                if (c != null) cityLabel(c) else current
+            }
+            val cityBtn = darkBtn("🏙 " + btnLabel)
+            cityBtn.setOnClickListener {
+                val extras = (Store.all("listings") + Store.all("requests"))
+                    .filter { itemInCountry(it.optString("country"), filterCountry) }
+                    .map { it.optString("city") }
+                openCityPicker(filterCountry, includeAll = true, extraCities = extras) { picked ->
+                    if (!picked.equals(Store.cityFilter, ignoreCase = true)) {
+                        Store.cityFilter = picked
                         showTab(tab)
                     }
                 }
-                override fun onNothingSelected(parent: AdapterView<*>?) {}
             }
-            box.addView(sp)
+            box.addView(cityBtn)
         }
         return box
     }
@@ -2005,6 +2193,10 @@ class MainActivity : AppCompatActivity() {
             onPick = { canonical ->
                 Store.locationScope = "all"
                 Store.scopeCountry = canonical
+                // Changing the country REPLACES the city filter
+                // (v1.0.19 cascade): the old country's city must
+                // never filter the new country's board.
+                Store.cityFilter = ""
                 showTab(tab)
             },
             onCancel = { showTab(tab) })
@@ -2012,13 +2204,16 @@ class MainActivity : AppCompatActivity() {
 
     /**
      * Applies the LOCATION SCOPE filter, then orders the list:
-     *  - "france": only France items (missing country = France), with the
-     *    city filter applied inside it;
+     *  - "france": only France items (missing country = France);
      *  - "all": everything when «🌍 كل الدول» is chosen, otherwise only
      *    the picked country's items;
      *  - "near": everything, regardless of country.
+     * The CITY filter applies inside whichever single country is in
+     * force (France scope, or the picked country under «الكل»).
      * Whenever the user's location is known the result is sorted
-     * NEAREST-FIRST (distance by city, country capital as fallback);
+     * NEAREST-FIRST by the item's CITY coordinates — in near-me that
+     * is the whole point (owner: «العروض اللي قريبة مني»): offers
+     * whose city has no known coordinates go LAST, never hidden;
      * without a location, newest first.
      */
     private fun orderForDisplay(items: List<JSONObject>): List<JSONObject> {
@@ -2026,23 +2221,22 @@ class MainActivity : AppCompatActivity() {
             "france" -> items.filter { Geo.isFrance(it.optString("country")) }
             "all" -> when {
                 Store.scopeCountry.isEmpty() -> items
-                Geo.isFrance(Store.scopeCountry) ->
-                    items.filter { Geo.isFrance(it.optString("country")) }
                 else -> items.filter {
-                    it.optString("country").equals(Store.scopeCountry, ignoreCase = true)
+                    itemInCountry(it.optString("country"), Store.scopeCountry)
                 }
             }
             else -> items
         }
-        if (Store.locationScope == "france" && Store.cityFilter.isNotEmpty()) {
+        val filterCountry = filterCountryForScope()
+        if (filterCountry != null && Store.cityFilter.isNotEmpty()) {
             filtered = filtered.filter {
-                it.optString("city").equals(Store.cityFilter, ignoreCase = true)
+                cityMatchesFilter(it.optString("city"), Store.cityFilter, filterCountry)
             }
         }
         return if (Store.userLat != 0.0 || Store.userLon != 0.0) {
             filtered.sortedBy {
-                Geo.distanceTo(Store.userLat, Store.userLon,
-                    it.optString("city"), it.optString("country")) ?: Double.MAX_VALUE
+                Geo.distanceToCity(Store.userLat, Store.userLon,
+                    it.optString("city")) ?: Double.MAX_VALUE
             }
         } else filtered.reversed()
     }
@@ -2068,10 +2262,12 @@ class MainActivity : AppCompatActivity() {
         return box
     }
 
-    /** «يبعد عنك ≈ X كم» line for a card — null (hidden) when the user's
-     *  location or the item's coordinates are unknown. */
+    /** «يبعد عنك ≈ X كم» line for a card — the distance to the item's
+     *  CITY, the same value the near-me ordering sorts by (v1.0.19);
+     *  null (hidden) when the user's location or the city's
+     *  coordinates are unknown. */
     private fun distanceLine(city: String, country: String): String? {
-        val d = Geo.distanceTo(Store.userLat, Store.userLon, city, country) ?: return null
+        val d = Geo.distanceToCity(Store.userLat, Store.userLon, city) ?: return null
         return "\uD83D\uDCCD " + String.format(Lang.t("km_away"), d.toInt()) + " · " + Lang.t("near_you")
     }
 
@@ -2301,7 +2497,7 @@ class MainActivity : AppCompatActivity() {
                     .put("sellerEmail", fresh.optString("sellerEmail")).put("sellerName", fresh.optString("sellerName"))
                     .put("listingId", fresh.optString("id")).put("title", fresh.optString("title"))
                     .put("qty", q).put("unitPrice", unit).put("total", total)
-                    .put("commission", total * ApiConfig.COMMISSION_RATE)
+                    .put("commission", ApiConfig.commissionFor(total))
                     .put("stockReserved", true)
                     .put("status", "PENDING_ADMIN"))
                 Store.notifyAdmins(Lang.t("n_admin_new_order") + " " + l.optString("title"))
@@ -2311,7 +2507,7 @@ class MainActivity : AppCompatActivity() {
                     "Listing: ${l.optString("title")}\nBuyer: $buyerName ($me) · $buyerPhone\n" +
                         "Delivery: ${if (ship) "ship to: $buyerAddress" else "pickup at trader"}\n" +
                         "Qty: $q × ${money(unit)} = ${money(total)}\n" +
-                        "Commission (10%): ${money(total * ApiConfig.COMMISSION_RATE)}")
+                        "Commission (10%): ${money(ApiConfig.commissionFor(total))}")
                 toast(Lang.t("order_created"))
                 showTab("account")
             }
@@ -2429,13 +2625,25 @@ class MainActivity : AppCompatActivity() {
         // موقعي الحالي» button sits ABOVE the country/city fields and
         // fills both from the detected location; the city is REQUIRED
         // (validated in the publish handler below).
+        // COUNTRY→CITY CASCADE (v1.0.19): the city field is a picker
+        // fed by the SELECTED country's dataset; changing the country
+        // clears the city and rebuilds the field for the new country.
         val countryChoice = CountryChoice()
-        val countryBtn = countryField(countryChoice) as Button
-        val cityIn = input(Lang.t("field_city"))
-        c.addView(myLocationButton(countryChoice, countryBtn, cityIn))
+        val cityChoice = CityChoice()
+        val citySlot = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val countryBtn = countryField(countryChoice) {
+            cityChoice.name = ""
+            buildCityField(citySlot, countryChoice.canonical, cityChoice)
+        } as Button
+        buildCityField(citySlot, countryChoice.canonical, cityChoice)
+        c.addView(myLocationButton(countryChoice, countryBtn) { filled ->
+            cityChoice.name = filled
+            buildCityField(citySlot, countryChoice.canonical, cityChoice)
+        })
         c.addView(tv(Lang.t("field_country"), 14f, true))
         c.addView(countryBtn)
-        c.addView(cityIn)
+        c.addView(tv(Lang.t("field_city"), 14f, true))
+        c.addView(citySlot)
         val descIn = input(Lang.t("field_desc")); c.addView(descIn)
         c.addView(photoRow())
 
@@ -2455,7 +2663,7 @@ class MainActivity : AppCompatActivity() {
             // CITY IS REQUIRED (owner request, v1.0.18): a listing
             // without the seller's city breaks the near-me sorting and
             // the France city filter for everyone else.
-            if (cityIn.text.toString().trim().isEmpty()) {
+            if (cityChoice.name.trim().isEmpty()) {
                 toast(Lang.t("city_required"))
                 return@setOnClickListener
             }
@@ -2467,7 +2675,7 @@ class MainActivity : AppCompatActivity() {
                 .put("sellerEmail", Store.sessionEmail).put("sellerName", Store.sessionName ?: "")
                 .put("title", title).put("type", spinnerType(typeSp))
                 .put("qty", qtyIn.text.toString().toIntOrNull() ?: 0)
-                .put("city", cityIn.text.toString().trim())
+                .put("city", cityChoice.name.trim())
                 .put("country", countryChoice.canonical)
                 .put("desc", descIn.text.toString().trim())
                 .put("image", if (formImageRef.isNotEmpty()) formImageRef else "drawable:pallet2")
@@ -2544,13 +2752,23 @@ class MainActivity : AppCompatActivity() {
         // Same seller-location block as the add-listing form
         // (v1.0.18): «📍 استخدام موقعي الحالي» above the fields, and
         // the city is REQUIRED (validated in the publish handler).
+        // Same country→city cascade as the listing form (v1.0.19).
         val countryChoice = CountryChoice()
-        val countryBtn = countryField(countryChoice) as Button
-        val cityIn = input(Lang.t("field_city"))
-        c.addView(myLocationButton(countryChoice, countryBtn, cityIn))
+        val cityChoice = CityChoice()
+        val citySlot = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val countryBtn = countryField(countryChoice) {
+            cityChoice.name = ""
+            buildCityField(citySlot, countryChoice.canonical, cityChoice)
+        } as Button
+        buildCityField(citySlot, countryChoice.canonical, cityChoice)
+        c.addView(myLocationButton(countryChoice, countryBtn) { filled ->
+            cityChoice.name = filled
+            buildCityField(citySlot, countryChoice.canonical, cityChoice)
+        })
         c.addView(tv(Lang.t("field_country"), 14f, true))
         c.addView(countryBtn)
-        c.addView(cityIn)
+        c.addView(tv(Lang.t("field_city"), 14f, true))
+        c.addView(citySlot)
         val targetIn = input(Lang.t("req_target"), numeric = true); c.addView(targetIn)
         c.addView(photoRow())
         val pub = goldBtn(Lang.t("publish_request"))
@@ -2558,7 +2776,7 @@ class MainActivity : AppCompatActivity() {
             // CITY IS REQUIRED (owner request, v1.0.18) — same rule as
             // listings: a request without a city breaks near-me
             // sorting and the France city filter.
-            if (cityIn.text.toString().trim().isEmpty()) {
+            if (cityChoice.name.trim().isEmpty()) {
                 toast(Lang.t("city_required"))
                 return@setOnClickListener
             }
@@ -2566,7 +2784,7 @@ class MainActivity : AppCompatActivity() {
                 .put("ownerEmail", Store.sessionEmail).put("ownerName", Store.sessionName ?: "")
                 .put("type", spinnerType(typeSp))
                 .put("qty", qtyIn.text.toString().toIntOrNull() ?: 0)
-                .put("city", cityIn.text.toString().trim())
+                .put("city", cityChoice.name.trim())
                 .put("country", countryChoice.canonical)
                 .put("targetPrice", targetIn.text.toString().toDoubleOrNull() ?: 0.0)
                 .put("image", formImageRef))
@@ -2574,7 +2792,7 @@ class MainActivity : AppCompatActivity() {
             Mailer.notifyAdmins(
                 "PALLET PRO — New buy request",
                 "Type: ${spinnerType(typeSp)}\nBy: ${Store.sessionName} (${Store.sessionEmail})\n" +
-                    "Qty: ${qtyIn.text} · City: ${cityIn.text} · Target: ${money(targetIn.text.toString().toDoubleOrNull() ?: 0.0)}")
+                    "Qty: ${qtyIn.text} · City: ${cityChoice.name.trim()} · Target: ${money(targetIn.text.toString().toDoubleOrNull() ?: 0.0)}")
             toast(Lang.t("request_published"))
             showTab("requests")
         }
@@ -2661,7 +2879,7 @@ class MainActivity : AppCompatActivity() {
                             .put("offerId", of.optString("id"))
                             .put("title", typeLabel(r.optString("type")) + " — " + r.optString("city"))
                             .put("qty", of.optInt("qty")).put("unitPrice", of.optDouble("price"))
-                            .put("total", total).put("commission", total * ApiConfig.COMMISSION_RATE)
+                            .put("total", total).put("commission", ApiConfig.commissionFor(total))
                             .put("status", "PENDING_ADMIN"))
                         Store.notifyAdmins(Lang.t("n_admin_new_order") + " " +
                             typeLabel(r.optString("type")) + " — " + r.optString("city"))
@@ -2671,7 +2889,7 @@ class MainActivity : AppCompatActivity() {
                             "Listing: ${typeLabel(r.optString("type"))} — ${r.optString("city")}\n" +
                                 "Buyer: ${Store.sessionName} ($me)\nSeller: ${of.optString("offererName")} (${of.optString("offererEmail")})\n" +
                                 "Qty: ${of.optInt("qty")} × ${money(of.optDouble("price"))} = ${money(total)}\n" +
-                                "Commission (10%): ${money(total * ApiConfig.COMMISSION_RATE)}")
+                                "Commission (10%): ${money(ApiConfig.commissionFor(total))}")
                         toast(Lang.t("deal_created"))
                         showTab("account")
                     }
@@ -5598,7 +5816,14 @@ class MainActivity : AppCompatActivity() {
         val titleIn = input(Lang.t("field_title")).apply { setText(l.optString("title")) }; c.addView(titleIn)
         val priceIn = input(Lang.t("field_price"), numeric = true).apply { setText(l.optDouble("price").toString()) }; c.addView(priceIn)
         val qtyIn = input(Lang.t("field_qty"), numeric = true).apply { setText(l.optInt("qty").toString()) }; c.addView(qtyIn)
-        val cityIn = input(Lang.t("field_city")).apply { setText(l.optString("city")) }; c.addView(cityIn)
+        // City via the same country→city cascade (v1.0.19), fed by
+        // the listing's STORED country (empty = France, the app's
+        // convention); the country itself stays as stored.
+        val cityChoice = CityChoice(l.optString("city"))
+        val citySlot = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        buildCityField(citySlot, l.optString("country").ifEmpty { "France" }, cityChoice)
+        c.addView(tv(Lang.t("field_city"), 14f, true))
+        c.addView(citySlot)
         // CHANGE PHOTO: camera / file picker, prefilled with the current
         // photo. Saving replaces the image when a new one was picked, and
         // removes it when the admin cleared it (editPhotoCleared, v1.0.14).
@@ -5615,7 +5840,7 @@ class MainActivity : AppCompatActivity() {
                 it.put("title", titleIn.text.toString().trim())
                 it.put("price", priceIn.text.toString().toDoubleOrNull() ?: l.optDouble("price"))
                 it.put("qty", qtyIn.text.toString().toIntOrNull() ?: l.optInt("qty"))
-                it.put("city", cityIn.text.toString().trim())
+                it.put("city", cityChoice.name.trim())
                 if (newImage.isNotEmpty()) it.put("image", newImage)
                 else if (editPhotoCleared) it.put("image", "")
             }
@@ -5637,7 +5862,13 @@ class MainActivity : AppCompatActivity() {
         c.addView(tv(Lang.t("edit_request"), 18f, true))
         c.addView(tv(typeLabel(r.optString("type")), 14f, true))
         val qtyIn = input(Lang.t("order_qty"), numeric = true).apply { setText(r.optInt("qty").toString()) }; c.addView(qtyIn)
-        val cityIn = input(Lang.t("field_city")).apply { setText(r.optString("city")) }; c.addView(cityIn)
+        // City via the same country→city cascade (v1.0.19), fed by
+        // the request's STORED country (empty = France).
+        val cityChoice = CityChoice(r.optString("city"))
+        val citySlot = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        buildCityField(citySlot, r.optString("country").ifEmpty { "France" }, cityChoice)
+        c.addView(tv(Lang.t("field_city"), 14f, true))
+        c.addView(citySlot)
         val targetIn = input(Lang.t("req_target"), numeric = true).apply { setText(r.optDouble("targetPrice").toString()) }; c.addView(targetIn)
         val save = goldBtn(Lang.t("btn_save"))
         save.setOnClickListener {
@@ -5645,7 +5876,7 @@ class MainActivity : AppCompatActivity() {
             if (!isAdminSession()) return@setOnClickListener
             Store.update("requests", id) {
                 it.put("qty", qtyIn.text.toString().toIntOrNull() ?: r.optInt("qty"))
-                it.put("city", cityIn.text.toString().trim())
+                it.put("city", cityChoice.name.trim())
                 it.put("targetPrice", targetIn.text.toString().toDoubleOrNull() ?: r.optDouble("targetPrice"))
             }
             toast(Lang.t("saved_msg"))

@@ -37,23 +37,23 @@ jobs:
         run: |
           chmod +x gradlew
           ./gradlew assembleRelease --stacktrace
-          cp app/build/outputs/apk/release/app-release.apk PalletPro-v1.0.18.apk
+          cp app/build/outputs/apk/release/app-release.apk PalletPro-v1.0.19.apk
           cp app/build/outputs/apk/release/app-release.apk PalletPro.apk
-          ls -la PalletPro-v1.0.18.apk PalletPro.apk
+          ls -la PalletPro-v1.0.19.apk PalletPro.apk
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: PalletPro-v1.0.18-apk
+          name: PalletPro-v1.0.19-apk
           path: |
-            PalletPro-v1.0.18.apk
+            PalletPro-v1.0.19.apk
             PalletPro.apk
 
-      - name: Publish GitHub Release v1.0.18
+      - name: Publish GitHub Release v1.0.19
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.0.18
-          name: PALLET PRO v1.0.18
+          tag_name: v1.0.19
+          name: PALLET PRO v1.0.19
           files: |
-            PalletPro-v1.0.18.apk
+            PalletPro-v1.0.19.apk
             PalletPro.apk

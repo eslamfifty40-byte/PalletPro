@@ -6,12 +6,15 @@ import kotlin.math.sin
 import kotlin.math.sqrt
 
 /**
- * Small built-in table of French city coordinates (seeded / common trading
- * cities) used for "near me" distance sorting — no network geocoding needed
- * for these, so it stays instant. Unknown cities simply get no distance.
+ * Built-in table of city coordinates used for "near me" distance
+ * sorting — no network geocoding needed for these, so it stays
+ * instant. Unknown cities simply get no distance. Since v1.0.19 the
+ * table is the [CityData] country→cities dataset (600+ cities) merged
+ * UNDER the original hand-checked entries below, which win on a name
+ * clash.
  */
 object Geo {
-    val cities: Map<String, Pair<Double, Double>> = mapOf(
+    val cities: Map<String, Pair<Double, Double>> = CityData.coordsByCity() + mapOf(
         "Paris" to (48.8566 to 2.3522),
         "Lyon" to (45.7640 to 4.8357),
         "Lille" to (50.6292 to 3.0573),
@@ -109,7 +112,34 @@ object Geo {
         "إسبانيا" to (40.4168 to -3.7038),
         "egypt" to (30.0444 to 31.2357), "égypte" to (30.0444 to 31.2357),
         "egipto" to (30.0444 to 31.2357), "egitto" to (30.0444 to 31.2357),
-        "مصر" to (30.0444 to 31.2357)
+        "مصر" to (30.0444 to 31.2357),
+        // v1.0.19 dataset countries
+        "portugal" to (38.722 to -9.139), "البرتغال" to (38.722 to -9.139),
+        "poland" to (52.230 to 21.011), "polska" to (52.230 to 21.011),
+        "بولندا" to (52.230 to 21.011),
+        "romania" to (44.427 to 26.103), "românia" to (44.427 to 26.103),
+        "رومانيا" to (44.427 to 26.103),
+        "austria" to (48.208 to 16.374), "österreich" to (48.208 to 16.374),
+        "النمسا" to (48.208 to 16.374),
+        "united kingdom" to (51.507 to -0.128), "great britain" to (51.507 to -0.128),
+        "uk" to (51.507 to -0.128), "المملكة المتحدة" to (51.507 to -0.128),
+        "بريطانيا" to (51.507 to -0.128),
+        "ireland" to (53.350 to -6.260), "irlande" to (53.350 to -6.260),
+        "أيرلندا" to (53.350 to -6.260),
+        "switzerland" to (46.948 to 7.447), "suisse" to (46.948 to 7.447),
+        "schweiz" to (46.948 to 7.447), "سويسرا" to (46.948 to 7.447),
+        "greece" to (37.984 to 23.728), "grèce" to (37.984 to 23.728),
+        "اليونان" to (37.984 to 23.728),
+        "czechia" to (50.076 to 14.437), "czech republic" to (50.076 to 14.437),
+        "التشيك" to (50.076 to 14.437),
+        "hungary" to (47.498 to 19.040), "magyarország" to (47.498 to 19.040),
+        "المجر" to (47.498 to 19.040),
+        "slovakia" to (48.148 to 17.107), "slovensko" to (48.148 to 17.107),
+        "سلوفاكيا" to (48.148 to 17.107),
+        "denmark" to (55.676 to 12.568), "danmark" to (55.676 to 12.568),
+        "الدنمارك" to (55.676 to 12.568),
+        "sweden" to (59.329 to 18.069), "sverige" to (59.329 to 18.069),
+        "السويد" to (59.329 to 18.069)
     )
 
     /** A listing/request with an empty or French country counts as France
