@@ -210,6 +210,74 @@ class MainActivity : AppCompatActivity() {
         st.removeBtn?.visibility = View.GONE
     }
 
+    // ---------- no-duplication rules for payment proofs (v1.0.22) ----------
+    // The owner: «مش عاوز يكون في تكرار لرقم معاملة خالص» — one real
+    // transfer may pay for ONE order only, ever. BOTH halves of a
+    // proof are therefore unique across orders: the transaction
+    // NUMBER and the SCREENSHOT. The fields are never cleared from
+    // an order (the admin's reject / shortfall keep them — see
+    // adminOrderCard), so scanning the stored orders covers every
+    // proof EVER submitted, including ones later rejected, shorted,
+    // cancelled or released. The order itself is always excluded
+    // from its own check, so re-submitting the same proof for the
+    // SAME order after a reject/shortfall still works.
+
+    /** Canonical form of a transaction number for comparison:
+     *  trimmed, ALL whitespace removed, case folded — "AB 123",
+     *  "ab123" and " AB123 " are the same number. */
+    private fun normalizeTxn(raw: String): String =
+        raw.filter { !it.isWhitespace() }.uppercase(java.util.Locale.ROOT)
+
+    /** The OTHER order already carrying this (normalized) transaction
+     *  number, or null when the number is free (or empty). */
+    private fun txnUsedByOtherOrder(normalized: String, excludeId: String): JSONObject? {
+        if (normalized.isEmpty()) return null
+        return Store.all("orders").firstOrNull {
+            it.optString("id") != excludeId &&
+                normalizeTxn(it.optString("proofTxn")) == normalized
+        }
+    }
+
+    /** Content hashes of image refs, memoized for the process:
+     *  stored crop files are write-once, so a ref's bytes never
+     *  change under the same name. */
+    private val imageHashCache = mutableMapOf<String, String?>()
+
+    /** SHA-256 (hex) of the bytes behind an image ref — "file:"
+     *  crops and content URIs. Null when no bytes can be read
+     *  (missing file, drawable ref): no duplicate judgement is made
+     *  on an unreadable image. */
+    private fun imageRefHash(ref: String): String? {
+        if (ref.isEmpty() || ref.startsWith("drawable:")) return null
+        if (imageHashCache.containsKey(ref)) return imageHashCache[ref]
+        val hash = try {
+            val bytes = if (ref.startsWith("file:")) {
+                File(ref.removePrefix("file:")).takeIf { f -> f.exists() }?.readBytes()
+            } else {
+                contentResolver.openInputStream(Uri.parse(ref))?.use { s -> s.readBytes() }
+            }
+            bytes?.let { b ->
+                java.security.MessageDigest.getInstance("SHA-256").digest(b)
+                    .joinToString("") { byte -> "%02x".format(byte.toInt() and 0xFF) }
+            }
+        } catch (e: Exception) { null }
+        imageHashCache[ref] = hash
+        return hash
+    }
+
+    /** The OTHER order whose stored proof screenshot is byte-identical
+     *  to [hash], or null. (Re-picking the same source photo for a
+     *  different order yields the same stored crop bytes only when it
+     *  is cropped identically — exactly the reuse this guards.) */
+    private fun proofImageUsedByOtherOrder(hash: String?, excludeId: String): JSONObject? {
+        if (hash == null) return null
+        return Store.all("orders").firstOrNull {
+            it.optString("id") != excludeId &&
+                it.optString("proofImage").isNotEmpty() &&
+                imageRefHash(it.optString("proofImage")) == hash
+        }
+    }
+
     private val proofCameraLauncher = registerForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
         val f = proofCameraFile
         val oid = proofPickingOrderId
@@ -4650,6 +4718,17 @@ class MainActivity : AppCompatActivity() {
                 c.addView(proofPhotoRow(orderId))
                 val submit = goldBtn(Lang.t("btn_submit_proof"))
                 submit.setOnClickListener {
+                    // IDEMPOTENT SUBMIT (v1.0.22): the button disables
+                    // on the FIRST tap, so a double-tap can never run
+                    // this handler twice; every refusal below
+                    // re-enables it (the success path navigates away).
+                    // The fresh-state re-check further down is the
+                    // second line of defence: a submit that somehow
+                    // fires while the order is already PROOF_SUBMITTED
+                    // is refused BEFORE any state change or admin
+                    // notification can repeat.
+                    if (!submit.isEnabled) return@setOnClickListener
+                    submit.isEnabled = false
                     val txn = txnIn.text.toString().trim()
                     val payer = payerIn.text.toString().trim()
                     val from = fromIn.text.toString().trim()
@@ -4658,7 +4737,9 @@ class MainActivity : AppCompatActivity() {
                     // paid-from account was demanded by the admin's own
                     // instructions but not enforced here.
                     if (txn.isEmpty() || payer.isEmpty() || from.isEmpty() || shot.isEmpty()) {
-                        toast(Lang.t("proof_required")); return@setOnClickListener
+                        toast(Lang.t("proof_required"))
+                        submit.isEnabled = true
+                        return@setOnClickListener
                     }
                     // FRESH state re-check inside the handler (v1.0.18,
                     // audit item A): the card was built earlier — the
@@ -4668,8 +4749,39 @@ class MainActivity : AppCompatActivity() {
                     if (freshOrder == null ||
                         freshOrder.optString("status") != "PAYMENT_REQUESTED" ||
                         freshOrder.optString("buyerEmail") != Store.sessionEmail) {
-                        toast(Lang.t("generic_error"))
+                        // Already submitted (v1.0.22): say so plainly
+                        // instead of a generic error — and change
+                        // NOTHING (no duplicate admin notification,
+                        // no duplicate state write).
+                        if (freshOrder != null &&
+                            freshOrder.optString("buyerEmail") == Store.sessionEmail &&
+                            (freshOrder.optString("status") == "PROOF_SUBMITTED" ||
+                                freshOrder.optString("status") == "AWAITING")) {
+                            toast(Lang.t("proof_already_sent"))
+                        } else {
+                            toast(Lang.t("generic_error"))
+                        }
                         showTab("account")
+                        return@setOnClickListener
+                    }
+                    // NO DUPLICATE TRANSACTION NUMBER (v1.0.22): the
+                    // normalized number must not exist on ANY other
+                    // order — one transfer pays for one order only.
+                    // Blocked BEFORE any state change; the form (and
+                    // the picked screenshot) stay intact so the buyer
+                    // can correct the number and send again.
+                    if (txnUsedByOtherOrder(normalizeTxn(txn), orderId) != null) {
+                        toast(Lang.t("proof_txn_used"))
+                        submit.isEnabled = true
+                        return@setOnClickListener
+                    }
+                    // NO DUPLICATE SCREENSHOT (v1.0.22): the same
+                    // rule for the image itself — byte-identical
+                    // proof screenshots (SHA-256 of the stored crop)
+                    // may not serve two different orders.
+                    if (proofImageUsedByOtherOrder(imageRefHash(shot), orderId) != null) {
+                        toast(Lang.t("proof_img_used"))
+                        submit.isEnabled = true
                         return@setOnClickListener
                     }
                     // The screenshot is now the ORDER's proof image:
@@ -4774,6 +4886,33 @@ class MainActivity : AppCompatActivity() {
      *  (in-app notification + owner email, like every deal event). */
     private fun setPayReply(o: JSONObject, reply: String, timeStr: String, atMillis: Long) {
         val oid = o.optString("id")
+        // IDEMPOTENCY (v1.0.22): the reply dialog can fire twice for
+        // ONE intent (a double-tap on a choice, or on the time
+        // picker's save). Work from the FRESH order, not the card's
+        // stale copy:
+        // - No longer PAYMENT_REQUESTED → the reply is meaningless
+        //   now (the proof already went in, or the order moved on):
+        //   drop it silently, notify nobody.
+        // - The stored reply is already EXACTLY this one (same kind,
+        //   and for PROMISED the same promised time) → a duplicate
+        //   fire: keep the buyer's reminder consistent, but do NOT
+        //   store again, do NOT notify or email the admins a second
+        //   time — they already hold this exact state.
+        // A genuinely CHANGED reply (different kind, or a new
+        // promised time) is a correction, not a duplicate: it takes
+        // the full path below and the admins see the latest state.
+        val freshOrder = Store.find("orders", oid)
+        if (freshOrder == null || freshOrder.optString("status") != "PAYMENT_REQUESTED") return
+        if (freshOrder.optString("payReply") == reply &&
+            (reply != "PROMISED" || freshOrder.optString("payReplyTime") == timeStr)) {
+            if (reply == "PROMISED" && atMillis > System.currentTimeMillis()) {
+                schedulePayReminder(oid, atMillis)
+            } else {
+                cancelPayReminder(oid)
+            }
+            toast(Lang.t("pay_reply_saved"))
+            return
+        }
         Store.update("orders", oid) {
             it.put("payReply", reply)
             it.put("payReplyTime", timeStr)
@@ -5736,6 +5875,20 @@ class MainActivity : AppCompatActivity() {
                     loadInto(shot, o.optString("proofImage"))
                     makeSquare(shot) // square frame: the buyer's chosen crop shows exactly
                     c.addView(shot)
+                }
+                // DUPLICATE WARNINGS (v1.0.22): new submits are blocked
+                // at the source, but LEGACY data can already hold one
+                // transfer paying for two orders. Surface it HERE, on
+                // the review card, before the release button — so the
+                // admin never releases two orders on a single transfer
+                // unknowingly.
+                if (txnUsedByOtherOrder(normalizeTxn(o.optString("proofTxn")),
+                        o.optString("id")) != null) {
+                    c.addView(tv(Lang.t("txn_dup_warn"), 13f, true, Color.parseColor("#C0392B")))
+                }
+                if (proofImageUsedByOtherOrder(imageRefHash(o.optString("proofImage")),
+                        o.optString("id")) != null) {
+                    c.addView(tv(Lang.t("proof_img_dup_warn"), 13f, true, Color.parseColor("#C0392B")))
                 }
                 val confirm = goldBtn(Lang.t("admin_accept_release"))
                 confirm.setOnClickListener {
