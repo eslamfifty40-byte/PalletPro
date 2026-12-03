@@ -1063,6 +1063,11 @@ class MainActivity : AppCompatActivity() {
         // A tap on a regular system notification opens the app into
         // the notifications tab (v1.0.18, audit item O).
         if (intent?.getStringExtra(Notify.EXTRA_OPEN_TAB) == "notifs") showTab("notifs")
+        // A tap on a PAYMENT-flow system notification opens the app
+        // directly on the order's transfer screen (v1.0.21): the
+        // buyer's payment/proof form, or the admin's proof-review
+        // card. This takes precedence over the tab extra.
+        handleOpenOrderIntent(intent)
         // First-launch permission flow (with in-app explanation).
         startPermissionFlow()
         // Automatic updates (v1.0.9): if a background check already found
@@ -1080,6 +1085,8 @@ class MainActivity : AppCompatActivity() {
         // system notification brings the running app to the
         // notifications tab instead of just foregrounding it.
         if (intent.getStringExtra(Notify.EXTRA_OPEN_TAB) == "notifs") showTab("notifs")
+        // Payment-flow deep link (v1.0.21): land on the order itself.
+        handleOpenOrderIntent(intent)
         maybeShowPendingUpdate()
     }
 
@@ -2490,7 +2497,7 @@ class MainActivity : AppCompatActivity() {
                 // NEW FLOW: the order goes to the ADMIN FIRST (PENDING_ADMIN)
                 // — invisible to the seller until the admin accepts it, the
                 // buyer pays the commission and the admin accepts the proof.
-                Store.add("orders", JSONObject()
+                val newOrder = Store.add("orders", JSONObject()
                     .put("buyerEmail", me).put("buyerName", buyerName)
                     .put("buyerPhone", buyerPhone).put("buyerAddress", buyerAddress)
                     .put("deliveryMethod", if (ship) "ship" else "pickup")
@@ -2500,7 +2507,10 @@ class MainActivity : AppCompatActivity() {
                     .put("commission", ApiConfig.commissionFor(total))
                     .put("stockReserved", true)
                     .put("status", "PENDING_ADMIN"))
-                Store.notifyAdmins(Lang.t("n_admin_new_order") + " " + l.optString("title"))
+                // Carries the order id (v1.0.21): the admin's «فتح
+                // الطلب» action on the notification opens this order.
+                Store.notifyAdmins(Lang.t("n_admin_new_order") + " " + l.optString("title"),
+                    newOrder.optString("id"), "NEW_ORDER")
                 // Deal-alert email to ALL admins (v1.0.18): primary + co-admins.
                 Mailer.notifyAdmins(
                     "PALLET PRO — New order (PENDING ADMIN APPROVAL)",
@@ -2871,7 +2881,7 @@ class MainActivity : AppCompatActivity() {
                         val total = of.optDouble("price") * of.optInt("qty")
                         // Same rule as listing orders: the deal goes to the
                         // ADMIN FIRST (PENDING_ADMIN) before anything else.
-                        Store.add("orders", JSONObject()
+                        val newOrder = Store.add("orders", JSONObject()
                             .put("buyerEmail", me).put("buyerName", Store.sessionName ?: "")
                             .put("buyerPhone", myPhone)
                             .put("buyerAddress", "").put("deliveryMethod", "pickup")
@@ -2882,7 +2892,8 @@ class MainActivity : AppCompatActivity() {
                             .put("total", total).put("commission", ApiConfig.commissionFor(total))
                             .put("status", "PENDING_ADMIN"))
                         Store.notifyAdmins(Lang.t("n_admin_new_order") + " " +
-                            typeLabel(r.optString("type")) + " — " + r.optString("city"))
+                            typeLabel(r.optString("type")) + " — " + r.optString("city"),
+                            newOrder.optString("id"), "NEW_ORDER")
                         // Deal-alert email to ALL admins (v1.0.18).
                         Mailer.notifyAdmins(
                             "PALLET PRO — New deal from accepted offer (PENDING ADMIN APPROVAL)",
@@ -4328,6 +4339,78 @@ class MainActivity : AppCompatActivity() {
         return scrollOf(col)
     }
 
+    // ---------------- direct order opening (v1.0.21) ----------------
+    // The payment/transfer flow used to be reachable ONLY by digging:
+    // Account tab → stats row → orders list → the order's card — and
+    // notifications (in-app and system) were dead ends that never led
+    // to the transfer screen at all. These helpers give every payment
+    // notification ONE destination: the order itself, rendered exactly
+    // as in the lists (buyer card with the payment section + proof
+    // form, or the admin's proof-review card).
+
+    /** Single-order screen for a party (buyer or seller): the very
+     *  same [orderCard] the orders list renders, alone in a scroll. */
+    private fun orderDetailView(orderId: String, mine: Boolean): View {
+        val col = column()
+        val o = Store.find("orders", orderId)
+        if (o == null) {
+            col.addView(tv(Lang.t("no_orders"), 13f, false, Color.WHITE))
+        } else {
+            col.addView(orderCard(o, mine))
+        }
+        return scrollOf(col)
+    }
+
+    /** Single-order screen for an admin: the [adminOrderCard] with
+     *  the proof details, screenshot and review actions. */
+    private fun adminOrderDetailView(orderId: String): View {
+        val col = column()
+        if (!isAdminSession()) return col
+        val o = Store.find("orders", orderId)
+        if (o == null) {
+            col.addView(tv(Lang.t("no_orders"), 13f, false, Color.WHITE))
+        } else {
+            col.addView(adminOrderCard(o))
+        }
+        return scrollOf(col)
+    }
+
+    /**
+     * Opens ONE order directly (from a notification's «فتح الطلب»
+     * button or a system-notification deep link). Routing:
+     * [asAdmin] callers (admin notifications, admin deep links) land
+     * on the proof-review card when the session is an admin and is
+     * NOT the order's buyer — an admin who IS the buyer still needs
+     * his payment form, so the buyer card wins for him. A party lands
+     * on his own card. Anyone else (signed out, unrelated account)
+     * falls back to the notifications tab — an order is never shown
+     * to a non-party, non-admin session.
+     */
+    private fun openOrder(orderId: String, asAdmin: Boolean, returnTab: String = "notifs") {
+        val o = Store.find("orders", orderId)
+        val me = Store.sessionEmail
+        if (o == null || me == null) { showTab("notifs"); return }
+        val iAmBuyer = o.optString("buyerEmail") == me
+        val iAmSeller = o.optString("sellerEmail") == me
+        when {
+            asAdmin && isAdminSession() && !iAmBuyer ->
+                showRaw(adminOrderDetailView(orderId), returnTab)
+            iAmBuyer -> showRaw(orderDetailView(orderId, mine = true), returnTab)
+            iAmSeller -> showRaw(orderDetailView(orderId, mine = false), returnTab)
+            isAdminSession() -> showRaw(adminOrderDetailView(orderId), returnTab)
+            else -> showTab("notifs")
+        }
+    }
+
+    /** System-notification deep link (Notify.EXTRA_OPEN_ORDER): the
+     *  payment-request / proof / pay-reply posts land on the order's
+     *  transfer screen instead of the notifications tab (v1.0.21). */
+    private fun handleOpenOrderIntent(intent: Intent?) {
+        val oid = intent?.getStringExtra(Notify.EXTRA_OPEN_ORDER) ?: return
+        if (oid.isEmpty()) return
+        openOrder(oid, intent.getBooleanExtra(Notify.EXTRA_OPEN_AS_ADMIN, false))
+    }
+
     /**
      * User change-password DIALOG (v1.0.9, owner request): opened from
      * the compact «🔑 تغيير كلمة السر» button in the Account tab — the
@@ -4596,12 +4679,19 @@ class MainActivity : AppCompatActivity() {
                         it.put("status", "PROOF_SUBMITTED")
                         it.put("proofTxn", txn).put("proofPayer", payer)
                         it.put("proofFrom", from).put("proofImage", shot)
+                        // proofAt: the background job's watermark for
+                        // the admin's system notification (v1.0.21).
+                        it.put("proofAt", System.currentTimeMillis())
                         it.remove("adminComment")
                     }
                     // Proof sent: a promised-transfer reminder (if any)
                     // has served its purpose — cancel it.
                     cancelPayReminder(o.optString("id"))
-                    Store.notifyAdmins(Lang.t("n_admin_proof") + " " + o.optString("title"))
+                    // Carries the order id + kind (v1.0.21): tapping the
+                    // notification's «فتح الطلب» lands the admin on this
+                    // order's proof-review card — it used to be dead text.
+                    Store.notifyAdmins(Lang.t("n_admin_proof") + " " + o.optString("title"),
+                        o.optString("id"), "PROOF_SUBMITTED")
                     // Deal-alert email to ALL admins (v1.0.18): proof to review.
                     Mailer.notifyAdmins(
                         "PALLET PRO — Payment proof submitted, review it",
@@ -4688,6 +4778,10 @@ class MainActivity : AppCompatActivity() {
             it.put("payReply", reply)
             it.put("payReplyTime", timeStr)
             it.put("payReplyAt", atMillis)
+            // payReplyTs = when the reply was GIVEN (payReplyAt is the
+            // promised clock time / 0): the background job's watermark
+            // for the admin's system notification (v1.0.21).
+            it.put("payReplyTs", System.currentTimeMillis())
         }
         if (reply == "PROMISED" && atMillis > System.currentTimeMillis()) {
             schedulePayReminder(oid, atMillis)
@@ -4699,9 +4793,13 @@ class MainActivity : AppCompatActivity() {
             "NOT_PAID" -> Lang.t("pay_reply_val_notpaid")
             else -> String.format(Lang.t("pay_reply_val_promised"), timeStr)
         }
+        // Carries the order id + kind (v1.0.21): the admin can jump
+        // from this notification straight to the order's card, where
+        // the reply (incl. the promised time) is displayed.
         Store.notifyAdmins(
             Lang.t("n_pay_reply_title") + " — " + o.optString("title") + "\n" +
-                o.optString("buyerName") + ": " + statusText)
+                o.optString("buyerName") + ": " + statusText,
+            oid, "PAY_REPLY")
         Mailer.notifyAdmins(
             "PALLET PRO — Buyer transfer status",
             "Order: ${o.optString("title")}\n" +
@@ -5463,13 +5561,16 @@ class MainActivity : AppCompatActivity() {
                             restoreOrderStock(fresh)
                             Store.update("orders", o.optString("id")) { it.put("status", "CANCELLED") }
                             Store.notify(o.optString("buyerEmail"),
-                                Lang.t("n_order_cancelled") + " " + o.optString("title"))
+                                Lang.t("n_order_cancelled") + " " + o.optString("title"),
+                                o.optString("id"), "ORDER_CANCELLED")
                             Store.notify(o.optString("sellerEmail"),
-                                Lang.t("n_order_cancelled") + " " + o.optString("title"))
+                                Lang.t("n_order_cancelled") + " " + o.optString("title"),
+                                o.optString("id"), "ORDER_CANCELLED")
                             // Every admin account sees the cancellation
                             // too (v1.0.18, owner request).
                             Store.notifyAdmins(
-                                Lang.t("n_order_cancelled") + " " + o.optString("title"))
+                                Lang.t("n_order_cancelled") + " " + o.optString("title"),
+                                o.optString("id"), "ORDER_CANCELLED")
                         }
                         toast(Lang.t("order_cancelled_msg"))
                         showTab("account")
@@ -5534,9 +5635,11 @@ class MainActivity : AppCompatActivity() {
                 it.put("releasedAt", System.currentTimeMillis())
             }
             Store.notify(o.optString("sellerEmail"),
-                Lang.t("n_payment_confirmed_seller") + " — " + o.optString("title"))
+                Lang.t("n_payment_confirmed_seller") + " — " + o.optString("title"),
+                o.optString("id"), "RELEASED")
             Store.notify(o.optString("buyerEmail"),
-                Lang.t("n_payment_confirmed_buyer") + " — " + o.optString("title"))
+                Lang.t("n_payment_confirmed_buyer") + " — " + o.optString("title"),
+                o.optString("id"), "RELEASED")
             // No system notification to the ADMIN himself for his own
             // action (v1.0.18, audit item D) — the parties' system
             // notifications come from the background job.
@@ -5581,7 +5684,14 @@ class MainActivity : AppCompatActivity() {
                             // Recomputed at SEND time (never a stale
                             // snapshot): all currently active methods.
                             val payInfo = payInfoText()
-                            Store.update("orders", o.optString("id")) { it.put("status", "PAYMENT_REQUESTED") }
+                            // payReqAt stamps WHEN the payment was
+                            // requested (v1.0.21): the background job's
+                            // watermark keys off it to post the buyer's
+                            // system notification for this exact event.
+                            Store.update("orders", o.optString("id")) {
+                                it.put("status", "PAYMENT_REQUESTED")
+                                it.put("payReqAt", System.currentTimeMillis())
+                            }
                             Store.notify(o.optString("buyerEmail"),
                                 Lang.t("n_payment_request") + " " + o.optString("title") + "\n" +
                                     String.format(Lang.t("pay_instructions_full"), money(o.optDouble("commission"))) +
@@ -5701,9 +5811,13 @@ class MainActivity : AppCompatActivity() {
                                 it.put("status", "PAYMENT_REQUESTED")
                                 it.put("adminComment", comment)
                             }
+                            // Carries the order id (v1.0.21): the buyer
+                            // can jump from this notification straight
+                            // back to the order's proof form to re-send.
                             Store.notify(o.optString("buyerEmail"),
                                 Lang.t("n_proof_rejected") + " " + comment + " · " +
-                                    Lang.t("n_proof_rejected_retry") + " — " + o.optString("title"))
+                                    Lang.t("n_proof_rejected_retry") + " — " + o.optString("title"),
+                                o.optString("id"), "PROOF_REJECTED")
                             toast(Lang.t("saved_msg"))
                             dlg.dismiss()
                             showTab("account")
@@ -5774,7 +5888,8 @@ class MainActivity : AppCompatActivity() {
                                 it.put("adminComment", msg)
                             }
                             Store.notify(o.optString("buyerEmail"),
-                                msg + " — " + o.optString("title"))
+                                msg + " — " + o.optString("title"),
+                                o.optString("id"), "SHORTFALL")
                             toast(Lang.t("saved_msg"))
                             dlg.dismiss()
                             showTab("account")
@@ -6212,22 +6327,52 @@ class MainActivity : AppCompatActivity() {
             } else {
                 c.addView(tv(n.optString("text"), 14f))
                 c.addView(tv(dateText, 11f))
-                // PAYMENT-REQUEST notifications carry the «حالة
-                // التحويل» reply control on the notification itself
-                // (v1.0.16 Part D): while MY order is still
-                // PAYMENT_REQUESTED, the button opens the same reply
-                // dialog as my order card. It disappears with the
-                // state — once proof is submitted it no longer shows.
+                // ORDER-CARRYING notifications (v1.0.21): every payment-
+                // flow notification now carries its order id + kind, and
+                // renders an «open the order» action that lands on the
+                // transfer screen itself — before this, notifications
+                // were dead text: the buyer could not reach the proof
+                // form (transaction number…) from the payment-request
+                // notification, and the admin could not reach the
+                // proof-review card from the proof notification.
                 val oid = n.optString("orderId")
-                if (n.optString("kind") == "PAYMENT_REQUEST" && oid.isNotEmpty() && me != null) {
+                val kind = n.optString("kind")
+                if (oid.isNotEmpty() && me != null) {
                     val ord = Store.find("orders", oid)
-                    if (ord != null && ord.optString("status") == "PAYMENT_REQUESTED" &&
-                        ord.optString("buyerEmail") == me) {
-                        val rb = goldBtn(Lang.t("pay_reply_btn"))
-                        rb.setOnClickListener {
-                            showPayReplyDialog(ord) { showTab("notifs") }
+                    if (ord != null) {
+                        val iAmBuyerN = ord.optString("buyerEmail") == me
+                        val iAmSellerN = ord.optString("sellerEmail") == me
+                        val adminKind = kind == "NEW_ORDER" || kind == "PROOF_SUBMITTED" ||
+                            kind == "PAY_REPLY"
+                        // PAYMENT-REQUEST notifications ALSO carry the
+                        // «حالة التحويل» reply control on the
+                        // notification itself (v1.0.16 Part D): while MY
+                        // order is still PAYMENT_REQUESTED, the button
+                        // opens the same reply dialog as my order card.
+                        if (kind == "PAYMENT_REQUEST" &&
+                            ord.optString("status") == "PAYMENT_REQUESTED" && iAmBuyerN) {
+                            val rb = goldBtn(Lang.t("pay_reply_btn"))
+                            rb.setOnClickListener {
+                                // «✓ تم التحويل» now takes the buyer
+                                // STRAIGHT to the order's proof form
+                                // (v1.0.21) — it used to just refresh
+                                // this tab, leaving him with no way to
+                                // enter the transaction number.
+                                showPayReplyDialog(ord) { reply ->
+                                    if (reply == "PAID") openOrder(oid, asAdmin = false)
+                                    else showTab("notifs")
+                                }
+                            }
+                            c.addView(rb)
                         }
-                        c.addView(rb)
+                        // Visibility mirrors openOrder's own routing
+                        // (which re-verifies): a party, or any admin.
+                        if (iAmBuyerN || iAmSellerN || isAdminSession()) {
+                            val ob = goldBtn(Lang.t(
+                                if (kind == "PAYMENT_REQUEST") "open_order_pay" else "open_order"))
+                            ob.setOnClickListener { openOrder(oid, asAdmin = adminKind) }
+                            c.addView(ob)
+                        }
                     }
                 }
             }

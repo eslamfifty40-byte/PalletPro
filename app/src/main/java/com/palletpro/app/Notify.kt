@@ -19,6 +19,15 @@ object Notify {
      *  regular posts previously had no tap target at all). */
     const val EXTRA_OPEN_TAB = "palletpro_open_tab"
 
+    /** Intent extras on a PAYMENT-flow notification's tap action
+     *  (v1.0.21): open the app straight onto ONE order — the buyer's
+     *  payment/proof screen, or the admin's proof-review card when
+     *  [EXTRA_OPEN_AS_ADMIN] is set. Before this, payment events had
+     *  no system notification at all, and every tap landed on the
+     *  notifications tab, never on the transfer screen itself. */
+    const val EXTRA_OPEN_ORDER = "palletpro_open_order"
+    const val EXTRA_OPEN_AS_ADMIN = "palletpro_open_as_admin"
+
     private const val ID_PREFS = "palletpro_notify"
 
     /**
@@ -53,6 +62,44 @@ object Notify {
         val intent = Intent(ctx, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
             putExtra(EXTRA_OPEN_TAB, "notifs")
+        }
+        val pi = PendingIntent.getActivity(
+            ctx, id, intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val builder = if (Build.VERSION.SDK_INT >= 26) {
+            Notification.Builder(ctx, CHANNEL)
+        } else {
+            @Suppress("DEPRECATION") Notification.Builder(ctx)
+        }
+        val n = builder
+            .setSmallIcon(R.mipmap.ic_launcher)
+            .setContentTitle(title)
+            .setContentText(text)
+            .setContentIntent(pi)
+            .setAutoCancel(true)
+            .build()
+        ctx.getSystemService(NotificationManager::class.java)?.notify(id, n)
+    }
+
+    /**
+     * System notification for a PAYMENT-flow event (v1.0.21): tapping
+     * it opens the app directly on the order itself — the buyer's
+     * payment section / proof form, or the admin's proof-review card
+     * when [asAdmin] — via [EXTRA_OPEN_ORDER]. Same channel, same
+     * permission rule and the same collision-free id counter as
+     * [post]; only the tap target differs.
+     */
+    fun postOrder(ctx: Context, title: String, text: String, orderId: String, asAdmin: Boolean) {
+        ensureChannel(ctx)
+        if (Build.VERSION.SDK_INT >= 33 &&
+            ctx.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) return
+        val id = nextId(ctx)
+        val intent = Intent(ctx, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            putExtra(EXTRA_OPEN_ORDER, orderId)
+            putExtra(EXTRA_OPEN_AS_ADMIN, asAdmin)
         }
         val pi = PendingIntent.getActivity(
             ctx, id, intent,

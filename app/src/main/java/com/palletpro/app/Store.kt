@@ -946,7 +946,10 @@ object SyncManager {
     /**
      * Background check used by [SyncJobService] — runs even when the app is
      * closed. Compares stored watermarks and posts system notifications for:
-     * new listings (any seller), orders released to me, offers on my requests.
+     * new listings (any seller), orders released to me, offers on my requests,
+     * and (v1.0.21) the payment-flow events: a new order awaiting the admin,
+     * a payment request for the buyer, a submitted proof and a transfer-status
+     * reply for the admins — each deep-linking onto the order itself.
      * First run only sets the watermarks (no notification flood).
      */
     fun checkForUpdates(ctx: android.content.Context) {
@@ -1017,10 +1020,90 @@ object SyncManager {
                 }
             }
         }
+        // PAYMENT-flow system notifications (v1.0.21): until now this
+        // pass announced only listings, releases and offers — the
+        // TRANSFER events never posted a system notification at all,
+        // so the payment request / proof / transfer-status reply
+        // existed only as in-app records behind the badge, and the
+        // transfer screen itself had no tap target anywhere. Each
+        // event keys off the timestamp stamped when it happened
+        // (order ts for a new order, payReqAt, proofAt, payReplyTs)
+        // with its own per-account watermark; a watermark seen for
+        // the first time initializes silently to the current maximum
+        // (no burst of stale posts on the first run after update).
+        // Every post deep-links onto the order itself via
+        // Notify.postOrder (buyer → payment/proof screen, admin →
+        // proof-review card).
+        val kNewOrd = "last_neword_ts_$acct"
+        val kPayReq = "last_payreq_ts_$acct"
+        val kProof = "last_proof_ts_$acct"
+        val kReply = "last_payreply_ts_$acct"
+        var newestNewOrd = wm.getLong(kNewOrd, 0L)
+        var newestPayReq = wm.getLong(kPayReq, 0L)
+        var newestProof = wm.getLong(kProof, 0L)
+        var newestReply = wm.getLong(kReply, 0L)
+        if (me != null) {
+            val lastNewOrd = wm.getLong(kNewOrd, 0L)
+            val lastPayReq = wm.getLong(kPayReq, 0L)
+            val lastProof = wm.getLong(kProof, 0L)
+            val lastReply = wm.getLong(kReply, 0L)
+            val initNewOrd = !wm.contains(kNewOrd)
+            val initPayReq = !wm.contains(kPayReq)
+            val initProof = !wm.contains(kProof)
+            val initReply = !wm.contains(kReply)
+            val iAmAdmin = Store.isAdminEmail(me)
+            for (o in Store.all("orders")) {
+                val oid = o.optString("id")
+                // Admin: a NEW order awaits his «إرسال حساب الدفع».
+                val ots = o.optLong("ts")
+                if (ots > newestNewOrd) newestNewOrd = ots
+                if (iAmAdmin && !initNewOrd && ots > lastNewOrd &&
+                    (o.optString("status") == "PENDING_ADMIN" || o.optString("status") == "HELD")) {
+                    Notify.postOrder(ctx, "PALLET PRO",
+                        Lang.t("n_admin_new_order") + " " + o.optString("title"),
+                        oid, asAdmin = true)
+                }
+                // Buyer: the admin sent the payment accounts — pay now.
+                val prt = o.optLong("payReqAt")
+                if (prt > newestPayReq) newestPayReq = prt
+                if (!initPayReq && prt > lastPayReq &&
+                    o.optString("buyerEmail") == me &&
+                    o.optString("status") == "PAYMENT_REQUESTED") {
+                    Notify.postOrder(ctx, "PALLET PRO",
+                        Lang.t("n_payment_request") + " " + o.optString("title"),
+                        oid, asAdmin = false)
+                }
+                if (iAmAdmin) {
+                    // Admin: the buyer's proof awaits review.
+                    val pft = o.optLong("proofAt")
+                    if (pft > newestProof) newestProof = pft
+                    if (!initProof && pft > lastProof &&
+                        (o.optString("status") == "PROOF_SUBMITTED" ||
+                            o.optString("status") == "AWAITING")) {
+                        Notify.postOrder(ctx, "PALLET PRO",
+                            Lang.t("n_admin_proof") + " " + o.optString("title"),
+                            oid, asAdmin = true)
+                    }
+                    // Admin: the buyer answered the transfer status.
+                    val rpt = o.optLong("payReplyTs")
+                    if (rpt > newestReply) newestReply = rpt
+                    if (!initReply && rpt > lastReply && o.optString("payReply").isNotEmpty()) {
+                        Notify.postOrder(ctx, "PALLET PRO",
+                            Lang.t("n_pay_reply_title") + " — " + o.optString("title"),
+                            oid, asAdmin = true)
+                    }
+                }
+            }
+        }
+
         wm.edit()
             .putLong(kListing, newestListing)
             .putLong(kOrder, newestOrder)
             .putLong(kOffer, newestOffer)
+            .putLong(kNewOrd, newestNewOrd)
+            .putLong(kPayReq, newestPayReq)
+            .putLong(kProof, newestProof)
+            .putLong(kReply, newestReply)
             .apply()
 
         // App-update check (v1.0.9): this same periodic job also looks for
