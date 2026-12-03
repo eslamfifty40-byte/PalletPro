@@ -21,18 +21,19 @@ object ApiConfig {
      */
     const val GOOGLE_WEB_CLIENT_ID = ""
 
-    /** Platform commission: 10% — €100 for every €1000 of sale value. */
-    const val COMMISSION_RATE = 0.10
+    /** Platform commission: 20% — €200 for every €1000 of sale value.
+     *  (Owner decision, 2026-12-03: raised from 10% to 20%.) */
+    const val COMMISSION_RATE = 0.20
 
     /**
-     * THE one commission rule (owner, «البونص … على ألف مية»): exactly
-     * 10% of the deal total — €100 per €1000 — rounded to WHOLE euros
-     * (€999 → €100, €155 → €16). Every order-creation site computes
-     * the commission through here and stores the result on the order;
-     * every display (buyer payment instructions, admin cards and
-     * confirmation dialogs, profit totals, deal emails) reads that
-     * stored value, so the figure is identical everywhere. Never
-     * open-code the rate or the rounding elsewhere.
+     * THE one commission rule (owner, «البونص … على ألف متين»): exactly
+     * 20% of the deal total — €200 per €1000 — rounded to WHOLE euros
+     * (€1000 → €200, €999 → €200, €155 → €31). Every order-creation
+     * site computes the commission through here and stores the result
+     * on the order; every display (buyer payment instructions, admin
+     * cards and confirmation dialogs, profit totals, deal emails)
+     * reads that stored value, so the figure is identical everywhere.
+     * Never open-code the rate or the rounding elsewhere.
      */
     fun commissionFor(total: Double): Double =
         Math.round(total * COMMISSION_RATE).toDouble()

@@ -493,6 +493,19 @@ object Store {
     fun marketPrices(): List<JSONObject> {
         val rows = all("market_prices")
         if (rows.isNotEmpty()) return rows
+        // Seed ONLY when nothing was EVER stored for this collection
+        // (v1.0.20 trace fix): the old condition re-seeded whenever
+        // the parsed list was empty — so an admin who deleted EVERY
+        // row (a saved state, not a fresh install) saw the default
+        // ranges resurrect on the next render, in the panel and on
+        // every customer's Market tab. A stored value — ciphertext in
+        // prefs, or the in-memory fallback while the Keystore is
+        // unavailable — means the table's state is whatever the admin
+        // left it, even when that state is "empty". (A present-but-
+        // undecryptable value also counts as stored: putArr refuses
+        // writes for it, so seeding could not persist anyway.)
+        if (memGet("market_prices") != null ||
+            prefs.getString("market_prices", null) != null) return rows
         val seed = listOf(
             Triple("price_new", 15.0, 25.0),
             Triple("price_used1", 10.0, 15.0),

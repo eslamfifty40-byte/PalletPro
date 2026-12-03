@@ -2507,7 +2507,7 @@ class MainActivity : AppCompatActivity() {
                     "Listing: ${l.optString("title")}\nBuyer: $buyerName ($me) · $buyerPhone\n" +
                         "Delivery: ${if (ship) "ship to: $buyerAddress" else "pickup at trader"}\n" +
                         "Qty: $q × ${money(unit)} = ${money(total)}\n" +
-                        "Commission (10%): ${money(ApiConfig.commissionFor(total))}")
+                        "Commission (20%): ${money(ApiConfig.commissionFor(total))}")
                 toast(Lang.t("order_created"))
                 showTab("account")
             }
@@ -2889,7 +2889,7 @@ class MainActivity : AppCompatActivity() {
                             "Listing: ${typeLabel(r.optString("type"))} — ${r.optString("city")}\n" +
                                 "Buyer: ${Store.sessionName} ($me)\nSeller: ${of.optString("offererName")} (${of.optString("offererEmail")})\n" +
                                 "Qty: ${of.optInt("qty")} × ${money(of.optDouble("price"))} = ${money(total)}\n" +
-                                "Commission (10%): ${money(ApiConfig.commissionFor(total))}")
+                                "Commission (20%): ${money(ApiConfig.commissionFor(total))}")
                         toast(Lang.t("deal_created"))
                         showTab("account")
                     }
@@ -4608,7 +4608,7 @@ class MainActivity : AppCompatActivity() {
                         "Order: ${o.optString("title")}\n" +
                             "Buyer: ${o.optString("buyerName")} (${o.optString("buyerEmail")})\n" +
                             "Transaction #: $txn · Payer: $payer · Paid from: $from\n" +
-                            "Commission (10%): ${money(o.optDouble("commission"))}\n" +
+                            "Commission (20%): ${money(o.optDouble("commission"))}\n" +
                             "The screenshot is attached to the order inside the app.")
                     toast(Lang.t("proof_submitted_msg"))
                     showTab("account")
